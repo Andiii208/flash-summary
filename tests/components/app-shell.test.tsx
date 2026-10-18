@@ -118,6 +118,19 @@ function setWindowHintViewport(width: number): void {
   Object.defineProperty(window, 'innerWidth', { value: width, writable: true, configurable: true })
 }
 
+/** 批6 (P12/P14): happy-dom 的 Element 没有 scrollIntoView——补一个可断言的 spy
+ *  并原样还回（存在性守卫认「函数」即调，与真实 Chromium 同一条代码路径；
+ *  判据见 NoteViewer 的同类用例）。 */
+function stubScrollIntoView(): { calls: Array<{ block: string }>; restore: () => void } {
+  const calls: Array<{ block: string }> = []
+  const proto = Element.prototype as unknown as { scrollIntoView?: (options?: { block?: string }) => void }
+  const original = proto.scrollIntoView
+  proto.scrollIntoView = (options) => {
+    calls.push({ block: options?.block ?? 'start' })
+  }
+  return { calls, restore: () => { proto.scrollIntoView = original } }
+}
+
 describe('App shell (useAppState over a mocked bridge)', () => {
   beforeEach(() => {
     setNarrowViewport(false)
@@ -1435,6 +1448,218 @@ describe('App shell 批5: 笔记域残留与守卫', () => {
     await vi.waitFor(() => expect(host.querySelector('.note-toolbar')?.textContent).not.toContain('生成中…'))
     expect(host.textContent).toContain('新课正文')
     expect(host.textContent).not.toContain('旧课正文')
+  })
+})
+
+/**
+ * 批6 (plan 2026-10-18-ux-audit-remediation, P12-P15): harvest 往返恢复编舞。
+ *  用户原话③「全屏点『提取视频』回去之后默认回主页，要重新找一遍课程」——这条
+ *  导航是主窗文档级往返（nav-guard 的 loadMainRenderer 整页重载 renderer），
+ *  唯一防御是 sessionStorage 快照，而它只存「用户在哪」没有「用户在干什么」。
+ *  P12 快照加 focusedCourseId + query，往返后展开 + 开组 + 滚动 + 搜索词写回；
+ *  P13 首跑 save effect 不再把树未到的 expanded 全判 stale 清成 []；
+ *  P14 侧栏滚动定位（存在性守卫，NoteViewer 先例；150 条分块外的课先抬分块）；
+ *  P15 幽灵选中守卫（树到位后校验清除 + 轻 toast；createAndRun 侧的存在性前置
+ *      在 use-tasks-domain.test.tsx 单测）。
+ *  P17（sessionStorage 跨 file:// ↔ 校园域往返是否存活）本环境无法实测——
+ *  happy-dom 只模拟同文档重挂载，跨域存储分区差异测不到；按方案列入 §5.3
+ *  走查第 0 条（装机环境跑一次 harvest 往返读 seu-summary.ui-state.v1）。
+ */
+describe('App shell 批6: harvest 往返恢复编舞（P12-P15）', () => {
+  it('P12: harvest 成功分支落地编舞——开组、展开、滚进可视区，toast 带「去选课」动作', { timeout: 8000 }, async () => {
+    const bridge = makeBridge()
+    fakeState.courses = [
+      { id: 'c1', name: '数据结构', lessons: [{ id: 'l1', title: '第1讲', hasNote: false }, { id: 'l2', title: '第2讲', hasNote: false }] },
+      { id: 'c2', name: '操作系统', lessons: [{ id: 'l3', title: '第1讲', hasNote: false }] }
+    ]
+    // 往返后的新挂载经 harvestState 轮询拿到 outcome（seq 大于首读的 0）。
+    bridge.school.harvestState = vi.fn(async () => ok({ inflight: [], outcome: { seq: 7, courseId: 'c1', ok: true, lessons: 2 } }))
+    const scroll = stubScrollIntoView()
+    try {
+      const host = mount(<App bridge={bridge} />)
+      await waitForSelector('.toast-success')
+      expect(host.textContent).toContain('已抓取 2 节课时')
+      // 「全部课程」组开着 + 该课程行展开——不需要用户手动找课（P12 根因①③）。
+      await waitForSelector('.course-item[data-course-id="c1"] .lesson-row')
+      expect(host.querySelector('[data-testid="all-courses-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
+      expect(host.querySelector('.course-item[data-course-id="c1"] .course-head')?.getAttribute('aria-expanded')).toBe('true')
+      expect(host.querySelectorAll('.course-item[data-course-id="c1"] .lesson-row')).toHaveLength(2)
+      // 滚进可视区（P14：存在性守卫命中 → scrollIntoView({block:'nearest'})）。
+      await vi.waitFor(() => { expect(scroll.calls.length).toBeGreaterThan(0) })
+      expect(scroll.calls[0]).toEqual({ block: 'nearest' })
+      // toast「去选课」动作（登录流先例 App.tsx:1489-1495）：再滚一次 + 组仍开着。
+      const action = [...host.querySelectorAll('.toast-action')].find((b) => b.textContent === '去选课') ?? null
+      expect(action).not.toBeNull()
+      const before = scroll.calls.length
+      click(action)
+      await vi.waitFor(() => { expect(scroll.calls.length).toBeGreaterThan(before) })
+      expect(host.querySelector('[data-testid="all-courses-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
+    } finally {
+      scroll.restore()
+    }
+  })
+
+  it('P12: 焦点课快照恢复——展开、开组、滚进可视区，搜索词一并写回（outcome 已被旧挂载消费）', { timeout: 8000 }, async () => {
+    // 往返前的挂载在发起 harvest 时写了 focusedCourseId + query；outcome 已被旧
+    // 挂载消费（seq 写进 localStorage），新挂载的 harvestState 看不到它——恢复
+    // 全靠快照这一条路。
+    window.sessionStorage.setItem(
+      'seu-summary.ui-state.v1',
+      JSON.stringify({ focusedCourseId: 'c1', query: '数据', expanded: [], allCoursesOpen: false })
+    )
+    const bridge = makeBridge()
+    fakeState.courses = [
+      { id: 'c1', name: '数据结构', lessons: [{ id: 'l1', title: '第1讲', hasNote: false }, { id: 'l2', title: '第2讲', hasNote: false }] },
+      { id: 'c2', name: '操作系统', lessons: [{ id: 'l3', title: '第1讲', hasNote: false }] }
+    ]
+    const scroll = stubScrollIntoView()
+    try {
+      const host = mount(<App bridge={bridge} />)
+      // 搜索词写回——用户正是搜到这门课才去抓目录的（P12 二轮修订补的 query 维度）。
+      await waitForSelector('.search-input')
+      expect((host.querySelector('.search-input') as HTMLInputElement).value).toBe('数据')
+      // 焦点课行渲染出来（组开 + 展开）并滚进可视区。
+      await waitForSelector('.course-item[data-course-id="c1"] .lesson-row')
+      await vi.waitFor(() => { expect(scroll.calls.some((c) => c.block === 'nearest')).toBe(true) })
+      // setAllCoursesOpen(true) 落进快照（保存 effect 写回）。
+      await vi.waitFor(() => {
+        const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { allCoursesOpen?: boolean }
+        expect(saved.allCoursesOpen).toBe(true)
+      })
+      expect(host).toBeTruthy()
+    } finally {
+      scroll.restore()
+    }
+  })
+
+  it('P12: 焦点课在 150 条分块之外——先抬分块再滚，行才在 DOM 里', { timeout: 8000 }, async () => {
+    // 160 门课的目录，焦点课在最后一门（index 159 > 默认 150）——不抬分块时行
+    // 根本没渲染，scrollIntoView 的存在性守卫只能静默不滚（P12 根因②）。
+    const courses = Array.from({ length: 160 }, (_unused, i) => ({
+      id: `c${i}`,
+      name: `课程${i}`,
+      lessons: [{ id: `l${i}`, title: '第1讲', hasNote: false }]
+    }))
+    window.sessionStorage.setItem('seu-summary.ui-state.v1', JSON.stringify({ focusedCourseId: 'c159', query: '' }))
+    const bridge = makeBridge()
+    fakeState.courses = courses
+    const scroll = stubScrollIntoView()
+    try {
+      mount(<App bridge={bridge} />)
+      await waitForSelector('.course-item[data-course-id="c159"]')
+      await vi.waitFor(() => { expect(scroll.calls.some((c) => c.block === 'nearest')).toBe(true) })
+    } finally {
+      scroll.restore()
+    }
+  })
+
+  it('P14: 登录往返恢复的选中课时（无 focusedCourseId）也滚进可视区', { timeout: 8000 }, async () => {
+    // 登录往返只恢复 currentLesson——快照里没有 focusedCourseId，P12 的焦点课
+    // 滚动覆盖不到；选中行同样不能落个看不见的位置（P14 修复方向字面）。
+    window.sessionStorage.setItem(
+      'seu-summary.ui-state.v1',
+      JSON.stringify({ currentLesson: 'l1', expanded: ['c1'], allCoursesOpen: true })
+    )
+    const bridge = makeBridge()
+    fakeState.courses = [
+      { id: 'c1', name: '数据结构', lessons: [{ id: 'l1', title: '第1讲', hasNote: false }] },
+      { id: 'c2', name: '操作系统', lessons: [{ id: 'l3', title: '第1讲', hasNote: false }] }
+    ]
+    const scroll = stubScrollIntoView()
+    try {
+      const host = mount(<App bridge={bridge} />)
+      await waitForSelector('.lesson-row.selected')
+      await vi.waitFor(() => { expect(scroll.calls.some((c) => c.block === 'nearest')).toBe(true) })
+      expect(host).toBeTruthy()
+    } finally {
+      scroll.restore()
+    }
+  })
+
+  it('P12: 发起 harvest 前把 focusedCourseId + 搜索词写进快照（写入侧钉子）', { timeout: 8000 }, async () => {
+    // 主窗即将文档级往返——写在导航发生之前，renderer 卸载后才写就晚了。删掉这行
+    // 写入、往返恢复就只剩读侧空转（读侧五条用例全绿也发现不了）。
+    window.localStorage.setItem('seu-summary.jump-confirm.skip', '1')
+    const bridge = makeBridge()
+    fakeState.courses = [{ id: 'c9', name: '数据结构', lessons: [] }]
+    const host = mount(<App bridge={bridge} />)
+    // 用户正是搜到这门课才去抓目录的——query 要一起被记下（搜索态下课程行自动展开）。
+    await waitForSelector('.search-input')
+    input(host.querySelector('.search-input'), '数据')
+    await waitForSelector('.course-item[data-course-id="c9"]')
+    click(Array.from(host.querySelectorAll('button')).find((b) => b.textContent === '抓取课时目录') ?? null)
+    await vi.waitFor(() => {
+      const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { focusedCourseId?: string; query?: string }
+      expect(saved.focusedCourseId).toBe('c9')
+      expect(saved.query).toBe('数据')
+    })
+    expect(bridge.school.harvestLessons).toHaveBeenCalledWith('c9')
+  })
+
+  it('P12: 开全屏浏览器时把当前焦点课与搜索词写进快照（写入侧钉子，Ctrl+K 同路）', { timeout: 8000 }, async () => {
+    const bridge = makeBridge()
+    const host = mount(<App bridge={bridge} />)
+    await selectFirstLesson(bridge)
+    // 搜索态下侧栏没有浏览器入口钮（该组被搜索结果替换）——用 Ctrl+K 同一条
+    // toggleCourseBrowser 通路，顺带钉住快捷键也写快照。
+    input(host.querySelector('.search-input'), '数据')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+    await waitForSelector('[data-testid="course-browser"]')
+    await vi.waitFor(() => {
+      const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { focusedCourseId?: string; query?: string }
+      // 焦点课 = 选中课时（l1）所属的课程 c1；没有选中课时时写空串。
+      expect(saved.focusedCourseId).toBe('c1')
+      expect(saved.query).toBe('数据')
+    })
+  })
+
+  it('P13: 树未加载时保存 effect 不过滤 expanded——首跑不清空快照里的展开态', { timeout: 8000 }, async () => {
+    // 首跑 save effect 与拉树的挂载 effect 同批执行、树还没到：旧代码把快照里的
+    // expanded 全判成 stale 清掉——树到达前若再来一次文档级往返（二次 harvest/
+    // 登录），展开态就真丢了。树未加载时只写不过滤的字段。
+    window.sessionStorage.setItem(
+      'seu-summary.ui-state.v1',
+      JSON.stringify({ expanded: ['c1'], currentLesson: 'l1', allCoursesOpen: true, tab: 'tasks', sidebarCollapsed: false, sidebarWidth: 304 })
+    )
+    // 让树晚 50ms 到——保证首跑写快照时 treeLoaded 仍是 false。
+    const bridge = makeBridge()
+    bridge.school.courseTree = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return ok(fakeState.courses)
+    })
+    const setItem = vi.spyOn(window.sessionStorage, 'setItem')
+    try {
+      mount(<App bridge={bridge} />)
+      // 首跑（树未加载）写出的 expanded 必须保留 'c1'——旧实现在这里就写成了 []。
+      const writes = setItem.mock.calls.filter(([key]) => key === 'seu-summary.ui-state.v1').map(([, value]) => value)
+      expect(writes.length).toBeGreaterThan(0)
+      for (const raw of writes) {
+        const saved = JSON.parse(raw) as { expanded?: string[] }
+        expect(saved.expanded).toContain('c1')
+      }
+      // 树到达后自愈重跑：展开态干净过滤（没有树外的 id），行也真的在。
+      await waitForSelector('.course-item[data-course-id="c1"] .lesson-row')
+      const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { expanded?: string[] }
+      expect(saved.expanded).toContain('c1')
+    } finally {
+      setItem.mockRestore()
+    }
+  })
+
+  it('P15: 恢复出的课时不在课程目录里——树到位后清除选中并轻 toast（幽灵选中守卫）', { timeout: 8000 }, async () => {
+    // 该课时在本次 harvest 里被判「平台已删且无产物」删除——挂载恢复只按 id 原样
+    // setCurrentLesson，任务页会挂着一个一点就主侧报错的「创建并运行」。
+    window.sessionStorage.setItem('seu-summary.ui-state.v1', JSON.stringify({ currentLesson: 'l-ghost' }))
+    const bridge = makeBridge()
+    const host = mount(<App bridge={bridge} />)
+    await waitForSelector('.toast-info')
+    expect(host.textContent).toContain('所选课时已不在课程目录中')
+    // 选中被清除：无选中行，快照里的 currentLesson 写回空。
+    await vi.waitFor(() => {
+      expect(host.querySelector('.lesson-row.selected')).toBeNull()
+    })
+    const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { currentLesson?: string }
+    expect(saved.currentLesson).toBe('')
   })
 })
 })

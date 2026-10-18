@@ -12,9 +12,14 @@ import { mount } from '../helpers/preact'
  * 用户原话④「排队转写好像是假的」的 UI 半边：卡死行让 running 永真之后，
  * 「重试」被 running 早退成静默无反应、「启动」被 disabled 挡住；首任务的
  * 进度卡又谎称「排队中（等待当前任务完成）」——什么都没有排在它前面。
+ *
+ * 批6 (P15): 幽灵选中前置——createAndRun 对「已确认不在课程目录里」的课时
+ * 直接拒绝（主侧要到 fetching_course 阶段才报错，用户白等）。
  */
 
 let api: TasksDomain | null = null
+/** 批6 (P15): 用例可控的「课时已不在目录里」开关（树未加载完时 App 侧恒 false）。 */
+let lessonGone = false
 
 function Probe({ bridge }: { bridge: SeuSummaryBridge }): null {
   const domain = useTasksDomain(bridge, toast, {
@@ -27,7 +32,8 @@ function Probe({ bridge }: { bridge: SeuSummaryBridge }): null {
         { capability: 'multimodal', providerId: 'p', model: 'm-mm' }
       ]
     },
-    goSettings: () => undefined
+    goSettings: () => undefined,
+    lessonGone: () => lessonGone
   })
   api = domain
   // 与 App 外壳同一条加载路径：globalHistory 是 countActive 的真值来源。
@@ -47,6 +53,7 @@ beforeEach(() => {
   TASK_ROWS.length = 0
   toast.mockClear()
   api = null
+  lessonGone = false
 })
 
 async function mountDomain(): Promise<SeuSummaryBridge> {
@@ -122,5 +129,19 @@ describe('useTasksDomain · 批2 排队口径（P19/P20/P21）', () => {
     act(() => api!.setRunning(true))
     act(() => api!.createAndRun())
     expect(toast).toHaveBeenCalledWith('已有 4 个任务在排队/运行，等一个完成再排吧', 'error')
+  })
+
+  it('P15: 幽灵选中前置——课时已确认不在课程目录里时不创建任务，入口就说清', async () => {
+    const bridge = await mountDomain()
+    const create = bridge.tasks.create as ReturnType<typeof vi.fn>
+    // 恢复出的 currentLesson 已被 harvest 判「平台已删且无产物」删除：旧实现照常
+    // 建任务，主侧要到 fetching_course 阶段才报错——用户白等一场。
+    lessonGone = true
+    act(() => api!.createAndRun())
+    await vi.waitFor(() => {
+      expect(toast).toHaveBeenCalled()
+    })
+    expect(create).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('不在课程目录中'), 'error')
   })
 })

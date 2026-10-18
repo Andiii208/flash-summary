@@ -50,10 +50,14 @@ export interface TasksDomainDeps {
   currentLesson: string
   providers: ProvidersListResult | null
   goSettings: () => void
+  /** P15 (plan 2026-10-18): 该课时是否已确认不在本地课程目录里——树加载完成后
+   *  查无此课返回 true；树未加载完返回 false（挂载恢复的瞬间树还没到，别误伤）。
+   *  防「幽灵选中」：恢复出的 currentLesson 可能已被 harvest 判删。 */
+  lessonGone: (lessonId: string) => boolean
 }
 
 export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: TasksDomainDeps): TasksDomain {
-  const { lessonRef, currentLesson, providers, goSettings } = deps
+  const { lessonRef, currentLesson, providers, goSettings, lessonGone } = deps
 
   const [taskLimit, setTaskLimit] = useState(TASK_PAGE)
 
@@ -114,6 +118,13 @@ export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: Tas
 
   const createAndRun = useCallback((): void => {
     if (currentLesson === '' || submitBusy) return
+    // P15 (plan 2026-10-18): 幽灵选中前置——恢复出的 currentLesson 可能已被 harvest
+    // 判「平台已删且无产物」删除（main ipc.ts:661-677）。主侧要到 fetching_course
+    // 阶段才报错，那时用户已经等了很久；入口就说清，事实与主侧同一句话（课时不存在）。
+    if (lessonGone(currentLesson)) {
+      toast('该课时已不在课程目录中，可能已被平台删除——请刷新课程或重新选择课时', 'error')
+      return
+    }
     // A1: validate capability bindings BEFORE creating the task — a missing
     // binding used to surface only at the summarizing stage (30+ min lost).
     const caps = new Set((providers?.bindings ?? []).map((b) => b.capability))
@@ -158,7 +169,7 @@ export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: Tas
         setSubmitBusy(false)
       }
     })()
-  }, [bridge, currentLesson, running, submitBusy, providers, toast, goSettings, launch, countActive, globalHistory, loadGlobalHistory])
+  }, [bridge, currentLesson, running, submitBusy, providers, toast, goSettings, launch, countActive, globalHistory, loadGlobalHistory, lessonGone])
 
   const retryTask = useCallback(
     (taskId: string): void => {

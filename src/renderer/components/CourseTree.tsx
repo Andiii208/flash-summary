@@ -133,7 +133,10 @@ function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, map
     })()
   }
   return (
-    <div class="item course-item" style={`--course-ink:${subjectInkVar(course.id)}`}>
+    // 批6 (P12/P14): data-course-id 是侧栏滚动定位的锚点——harvest 往返恢复把
+    // 焦点课滚进可视区时按它找行（「我的学习」与「全部课程」两处 CourseTree
+    // 的 class 相同，只有这个属性能唯一定位到课）。纯属性、无样式变化。
+    <div class="item course-item" data-course-id={course.id} style={`--course-ink:${subjectInkVar(course.id)}`}>
       <div class="course-row-head">
         <button class="course-head" onClick={() => onToggle(course.id)} aria-expanded={expanded} title={course.name}>
           <span class="caret">{expanded ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}</span>

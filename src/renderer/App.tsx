@@ -6,6 +6,7 @@ import type { Note } from '../shared/notes/schema'
 import { withSessionRetry } from '../shared/session-retry'
 import { orderMyCoursesFirst, orderTreeLessonsByNumber } from '../shared/course-order'
 import { courseMatchesQuery } from '../shared/course-search'
+import { escapeSelectorValue } from '../shared/notes/dom'
 import { useQaDockAtHero } from './hooks/use-qa-dock-at-hero'
 import { SIDEBAR_WIDTH_DEFAULT, clampSidebarWidth } from './hooks/use-column-resize'
 import { SidebarResizer } from './components/SidebarResizer'
@@ -105,6 +106,15 @@ interface PersistedUiState {
   sidebarCollapsed: boolean
   /** 批3 (P1): 拖拽后的侧栏宽度（CSS px）——与 sidebarCollapsed 同生命周期。 */
   sidebarWidth: number
+  /** 批6 (P12): 「焦点课程」——快照从「用户在哪」扩到「用户在干什么」的唯一
+   *  新维度：进全屏浏览器 / 发起 harvest 时写入，harvest 往返返回后按它展开 +
+   *  开组 + 滚进可视区（用户抓目录前通常没有选中课时，currentLesson 为空，
+   *  落地即干净主页 = 要重新找课）。courseBrowserOpen 本身仍不持久化——
+   *  2026-09-13 决定（往返后落全屏浮层会盖住登录态）继续成立。 */
+  focusedCourseId: string
+  /** 批6 (P12): 焦点课当时的搜索词——用户往往正是搜到这门课才去抓目录，
+   *  往返后搜索框清空是「重新找一遍课程」的同源场景，恢复焦点课时一并写回。 */
+  query: string
 }
 
 function loadPersistedUi(): Partial<PersistedUiState> {
@@ -239,6 +249,15 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
   // the login state the user navigated for.
   const [courseBrowserOpen, setCourseBrowserOpen] = useState(false)
   const closeCourseBrowser = useCallback((): void => setCourseBrowserOpen(false), [])
+  // 批6 (P12): 开/关全屏浏览器都是「去找课」的意图点——把当前焦点课（选中课时
+  // 所属课程，没有则为空）与搜索词写进快照，harvest 往返回来时按它恢复（用户
+  // 常在浏览器里点「抓取课时目录」，主窗随即文档级往返）。courseBrowserOpen
+  // 本身仍不持久化（上方注释：往返后落全屏浮层会盖住登录态，2026-09-13 决定）。
+  const toggleCourseBrowser = useCallback((): void => {
+    const focused = state.tree.find((c) => c.lessons.some((l) => l.id === state.currentLesson))?.id ?? ''
+    savePersistedUi({ focusedCourseId: focused, query: state.query })
+    setCourseBrowserOpen((open) => !open)
+  }, [state.tree, state.currentLesson, state.query])
   // 批5 (plan 2026-10-18, P6/P7, D2=A): 全屏浏览器里选中平台目录里还没收录的学期时的一键闭环
   // ——关窗、记住该学期并立即刷新。复用侧栏同一对 handler（chooseRefreshTerm
   // 同步写 refreshTermRef，refreshTree 当次即按新 acteId 拉）；桥面契约不变
@@ -323,7 +342,7 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setCourseBrowserOpen((open) => !open)
+        toggleCourseBrowser()
         return
       }
       // 批4 (plan 2026-09-20, P9/D5): Ctrl+M 开关「我的学习」全屏弹层——与
@@ -340,7 +359,7 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [setTab])
+  }, [setTab, toggleCourseBrowser])
 
   return (
     <>
@@ -642,7 +661,7 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
                     data-testid="course-browser-open"
                     title="全屏浏览全部课程（Ctrl+K）"
                     aria-label="全屏浏览全部课程"
-                    onClick={() => setCourseBrowserOpen(true)}
+                    onClick={toggleCourseBrowser}
                   >
                     <Maximize2 size={13} strokeWidth={1.75} />
                   </button>
@@ -1104,6 +1123,27 @@ function taskLabelOf(row: TaskRowInfo): string {
   return names.length > 0 ? names.join(' · ') : row.lesson_id
 }
 
+/** 批6 (P12/P14): 侧栏行滚进可视区的共用核心——仓库此前的 scrollIntoView 先例
+ *  都在正文区（NoteViewer.tsx:202-209、MindMap、QaDock），侧栏从未用过；harvest
+ *  往返恢复（焦点课）与登录往返恢复（选中课时）都要它。存在性守卫同 NoteViewer：
+ *  行可能不在 DOM（课程被 harvest 判删、或在 150 条分块之外），回 null 时静默
+ *  不滚；「与焦点课程滚动共用同一 helper」即这一层。 */
+function scrollSidebarRowIntoView(row: Element | null): void {
+  if (row != null && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+}
+
+/** 批6 (P12): 焦点课程行——按 data-course-id 锚点找（CourseTree.tsx:139）；id 拼进
+ *  属性选择器前必须转义（判据唯一一份在 shared/notes/dom.ts）。 */
+function scrollCourseRowIntoView(courseId: string): void {
+  scrollSidebarRowIntoView(document.querySelector(`.course-item[data-course-id="${escapeSelectorValue(courseId)}"]`))
+}
+
+/** 批6 (P14): 选中课时行——登录往返只恢复 currentLesson（快照里没有
+ *  focusedCourseId），选中行同样要滚进可视区。 */
+function scrollSelectedLessonIntoView(): void {
+  scrollSidebarRowIntoView(document.querySelector('.lesson-row.selected'))
+}
+
 /** Debounce fast-changing input values (sidebar search, M2 批 A). */
 function useDebounced<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -1139,7 +1179,9 @@ function useAppState(bridge: SeuSummaryBridge, goTasks: () => void, goNotes: () 
   // to reset on every renderer reload, e.g. after a catalog harvest).
   const [persisted] = useState(loadPersistedUi)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(persisted.expanded ?? []))
-  const [query, setQuery] = useState('')
+  // 批6 (P12): 搜索词随焦点课一起往返——用户抓目录前往往正是搜到的那门课，
+  // 回来后搜索框清空=「重新找一遍课程」的同源场景。与 expanded 同口径：初值取快照。
+  const [query, setQuery] = useState(() => persisted.query ?? '')
   /** M2 批 A: 300ms 防抖后的搜索词（636+ 门课每键全量过滤太浪费）。 */
   const debouncedQuery = useDebounced(query, 300)
   const searchMode = debouncedQuery.trim() !== ''
@@ -1241,7 +1283,13 @@ function useAppState(bridge: SeuSummaryBridge, goTasks: () => void, goNotes: () 
   // 批8 (plan 2026-09-19, D5): notes/tasks 两域从 useAppState 抽出——状态与回调搬进
   // 专用 hook，这里只做组合。lessonRef 是两域与 qa 共用的「慢响应不得覆盖当前课时」尺。
   const notes = useNotesDomain(bridge, toast, { lessonRef, guardExport, tree, currentLesson })
-  const tasks = useTasksDomain(bridge, toast, { lessonRef, currentLesson, providers, goSettings })
+  // P15 (plan 2026-10-18): 幽灵选中前置——「确认不在目录里」= 树已加载且查无此课。
+  // 树未加载完不算不在：挂载恢复的瞬间 createAndRun 可能抢先一步，别误伤。
+  const lessonGone = useCallback(
+    (lessonId: string): boolean => treeLoaded && !tree.some((c) => c.lessons.some((l) => l.id === lessonId)),
+    [tree, treeLoaded]
+  )
+  const tasks = useTasksDomain(bridge, toast, { lessonRef, currentLesson, providers, goSettings, lessonGone })
 
   // 声明批6: «反馈这个错误» —— 取回**已脱敏**的诊断文本供用户复制。应用不上报任何
   // 数据：文本只进本地状态，再由用户点「复制诊断信息」进他自己的剪贴板。
@@ -1481,6 +1529,15 @@ const copyReport = useCallback((): void => {
   // Live refresh progress (B2): stable subscription — the bridge is the only dep.
   useEffect(() => bridge.school.onRefreshProgress((p) => setRefreshProgress(p)), [bridge])
 
+  /** 批6 (P12): 「焦点课程」落地编舞——开「全部课程」组、展开该课程，树到位、
+   *  行渲染后滚进可视区（等一帧让状态提交完成，NoteViewer.tsx:196 同款）。
+   *  harvest 成功分支、toast「去选课」动作与挂载恢复三处共用同一编舞。 */
+  const focusCourse = useCallback((courseId: string): void => {
+    setAllCoursesOpen(true)
+    setExpanded((prev) => (prev.has(courseId) ? prev : new Set(prev).add(courseId)))
+    requestAnimationFrame(() => scrollCourseRowIntoView(courseId))
+  }, [])
+
   // 批3 (plan 2026-10-07): the platform term catalog + the remembered
   // semester, loaded whenever the session is (or becomes) logged in. D7:
   // a catalog failure leaves the selector on its single «当前学期» entry —
@@ -1649,9 +1706,15 @@ const copyReport = useCallback((): void => {
   // 批C: write the UI snapshot back on every change — a navigation-induced
   // reload (harvest/login) resumes exactly where the user was. Stale course
   // ids drop out here as soon as the tree no longer contains them.
+  // 批6 (P13): 但树未加载（treeLoaded===false）时不过滤——首跑与拉树的挂载
+  // effect 同批执行、树还没到，过滤会把快照里的 expanded 全判成 stale 清掉；
+  // 树到达前若再来一次文档级往返（二次 harvest/登录），展开态就真丢了（内存态
+  // 不受影响：useState 初值已取快照，树到达后本 effect 重跑会自愈写回）。
+  // 树未加载时只写不过滤的字段，过滤等树到位后自然发生。
   useEffect(() => {
-    savePersistedUi({ expanded: [...expanded].filter((id) => tree.some((c) => c.id === id)), currentLesson, allCoursesOpen })
-  }, [expanded, currentLesson, allCoursesOpen, tree])
+    const expandedIds = treeLoaded ? [...expanded].filter((id) => tree.some((c) => c.id === id)) : [...expanded]
+    savePersistedUi({ expanded: expandedIds, currentLesson, allCoursesOpen })
+  }, [expanded, currentLesson, allCoursesOpen, tree, treeLoaded])
 
   // 批C: watch an in-flight catalog harvest across the navigation that
   // started it; report the outcome once (deduped via the persisted seq).
@@ -1671,8 +1734,15 @@ const copyReport = useCallback((): void => {
             writeHarvestSeq(outcome.seq)
             if (outcome.ok) {
               await applyLocalTree()
-              setExpanded((prev) => new Set(prev).add(outcome.courseId))
-              toast(`已抓取 ${outcome.lessons} 节课时`, 'success')
+              // 批6 (P12): 落地编舞——照登录流先例（mount 的「去选课」toast）：
+              // 开「全部课程」组 + 展开该课 + 滚进可视区，toast 再挂「去选课」
+              // 动作（用户滚走后还能一键滚回来）。此前只 setExpanded：组默认折叠、
+              // 新课多在 150 条分块之外、无任何滚动定位——落地即要重新找课。
+              focusCourse(outcome.courseId)
+              toast(`已抓取 ${outcome.lessons} 节课时`, 'success', {
+                actionLabel: '去选课',
+                onAction: () => focusCourse(outcome.courseId)
+              })
             } else {
               toast(`抓取课时目录失败：${(outcome.error ?? '未知错误').slice(0, 120)}`, 'error')
             }
@@ -1688,7 +1758,7 @@ const copyReport = useCallback((): void => {
       stopped = true
       if (timer != null) window.clearTimeout(timer)
     }
-  }, [bridge, applyLocalTree, toast])
+  }, [bridge, applyLocalTree, toast, focusCourse])
 
   // B2: the main window is about to become the school's page for up to a
   // minute — set the expectation once, with an opt-out (localStorage).
@@ -1872,6 +1942,56 @@ const currentCourseLessons = useMemo<LessonChipLesson[]>(
   }, [searchMode])
   const showMoreCourses = useCallback((): void => setVisibleCourses((n) => n + 150), [])
 
+  /** 批6 (P12): 焦点课程跨 harvest 往返恢复。快照里的 focusedCourseId 是「用户在
+   *  干什么」的唯一持久维度（抓目录前通常没选课时，currentLesson 为空）；树到位后
+   *  展开、开组、滚进可视区。存在性守卫同 NoteViewer 先例：课程可能已被 harvest
+   *  判删（「平台已删且无产物」规则，main ipc.ts:661-677），查无此课就当没写过。
+   *  一次性（ref 守）：之后的每次「刷新课程」都不重新滚。 */
+  const focusRestoredRef = useRef(false)
+  useEffect(() => {
+    if (focusRestoredRef.current || !treeLoaded) return
+    const focused = persisted.focusedCourseId ?? ''
+    if (focused === '' || !tree.some((c) => c.id === focused)) return
+    focusRestoredRef.current = true
+    focusCourse(focused)
+    // 150 条分块（M3-2）之外的课：行还没渲染出来，scrollIntoView 的存在性守卫
+    // 只能静默不滚——先把分块抬到覆盖它（P12 根因②）。
+    const index = orderedTree.tree.findIndex((c) => c.id === focused)
+    if (index >= 0) setVisibleCourses((n) => Math.max(n, index + 1))
+  }, [treeLoaded, tree, persisted, focusCourse, orderedTree])
+
+  /** 批6 (P14): 登录往返恢复出的选中课时——快照里没有 focusedCourseId 时（登录
+   *  往返、或抓目录前就选中了课时的 harvest 往返），P12 的焦点课滚动覆盖不到，
+   *  选中行同样要滚进可视区（方案 P14 修复方向字面：树到位、选中行渲染后把
+   *  `.lesson-row.selected` scrollIntoView，与焦点课滚动共用同一 helper）。
+   *  一次性（ref 守）：只服务挂载恢复，不拦用户后续点选（点在可见行上本就是
+   *  no-op，从别处选课则不做 surprising 的侧栏跳转）。 */
+  const lessonScrollRestoredRef = useRef(false)
+  useEffect(() => {
+    if (lessonScrollRestoredRef.current || !treeLoaded) return
+    const restored = persisted.currentLesson ?? ''
+    // currentLesson 仍等于挂载时恢复的那一条才滚——用户已另选就别抢视口。
+    if (restored === '' || currentLesson !== restored) return
+    if (!tree.some((c) => c.lessons.some((l) => l.id === restored))) return
+    lessonScrollRestoredRef.current = true
+    // 与焦点课同款：分块之外的课先把分块抬到覆盖它，行才在 DOM 里。
+    const courseIndex = orderedTree.tree.findIndex((c) => c.lessons.some((l) => l.id === restored))
+    if (courseIndex >= 0) setVisibleCourses((n) => Math.max(n, courseIndex + 1))
+    requestAnimationFrame(() => scrollSelectedLessonIntoView())
+  }, [treeLoaded, tree, currentLesson, persisted, orderedTree])
+
+  /** 批6 (P15): 幽灵选中守卫——恢复出的 currentLesson 不校验存在性：若该课时在
+   *  本次 harvest 里被判「平台已删且无产物」删除，恢复后任务页挂着一个一点就主侧
+   *  报错的「创建并运行」（loadNote 对不存在的课时只清面板不清 selection）。
+   *  树到位后校验：不在任何课程的 lessons 里就清除选中 + 轻 toast（入口侧另有
+   *  createAndRun 的存在性前置）。 */
+  useEffect(() => {
+    if (!treeLoaded || currentLesson === '') return
+    if (tree.some((c) => c.lessons.some((l) => l.id === currentLesson))) return
+    clearLesson()
+    toast('所选课时已不在课程目录中，已取消选中', 'info')
+  }, [treeLoaded, tree, currentLesson, clearLesson, toast])
+
   // V1.3: harvest a course's «第N节课» catalog from the play page. The main
   // window navigates away mid-call, so the outcome is reported by the fresh
   // mount's harvestState polling (批C). 健康巡查 2026-09-12: while THIS
@@ -1883,6 +2003,11 @@ const currentCourseLessons = useMemo<LessonChipLesson[]>(
     (courseId: string): void => {
       confirmPlatformJump('harvest', () => {
         if (harvestInflight.has(courseId)) return
+        // 批6 (P12): 主窗即将文档级往返（nav-guard 的 loadMainRenderer 整页重载
+        // renderer）——把「用户在干什么」写进快照：焦点课 + 当时的搜索词。返回后
+        // 的挂载恢复与 harvestState 的 outcome 分支都按它编舞（开组/展开/滚动/
+        // 搜索词写回）。放在导航发生之前，renderer 卸载后才写就晚了。
+        savePersistedUi({ focusedCourseId: courseId, query })
         setHarvestInflight((prev) => new Set(prev).add(courseId))
         toast('正在打开播放页抓取课时目录，请稍候…')
         const clearInflight = (): void => {
@@ -1909,7 +2034,7 @@ const currentCourseLessons = useMemo<LessonChipLesson[]>(
           })
       })
     },
-    [bridge, toast, applyLocalTree, confirmPlatformJump, harvestInflight]
+    [bridge, toast, applyLocalTree, confirmPlatformJump, harvestInflight, query]
   )
 
   // C2: pin/unpin «my course»; re-read the local tree so the ordering applies.
