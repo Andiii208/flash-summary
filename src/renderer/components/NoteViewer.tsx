@@ -19,6 +19,13 @@ import { PageHeader } from './PageHeader'
 import { LessonChip, type LessonChipLesson } from './LessonChip'
 import { EmptyState } from './EmptyState'
 import { FeedbackSection } from './FeedbackSection'
+import { loadPersistedUi, savePersistedUi } from '../ui-state'
+
+/** 批7 (P29): 恢复快照里的五视图——无效/缺失值回落「详细笔记」。 */
+function initialView(): ViewId {
+  const persisted = loadPersistedUi().noteView
+  return VIEW_IDS.find((v) => v === persisted) ?? 'detailed'
+}
 
 /** 试卷头 (V4): the lesson's identity line — course · teacher · lesson. */
 export interface LessonContext {
@@ -176,7 +183,14 @@ export function NoteViewer({
   polishBusy = false,
   onPolish
 }: NoteViewerProps): JSX.Element {
-  const [view, setView] = useState<ViewId>('detailed')
+  // 批7 (P29): 当前视图进 sessionStorage 快照（ui-state.ts）——切 tab 会卸载
+  // 重挂本组件、平台往返更是整页重载，此前都重置回「详细笔记」。滚动位置不做
+  // （写入频率高、收益低，PROGRESS 记账）。
+  const [view, setView] = useState<ViewId>(initialView)
+  const changeView = (next: ViewId): void => {
+    setView(next)
+    savePersistedUi({ noteView: next })
+  }
   // 批C 批2: 搜索中即使零命中也要渲染列表本体——搜索框不能跟着消失（否则用户没法
   // 清空查询），「尚无笔记」也会错误暗示库里一条都没有。
   const searchingLibrary = libraryQuery.trim() !== ''
@@ -209,7 +223,7 @@ export function NoteViewer({
     if (target != null && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' })
   }
   const jumpToConcept = (term: string): void => {
-    setView('detailed')
+    changeView('detailed')
     setPendingAnchor(term)
   }
   // Citation quality signal (roadmap 1.3): share of cited evidence refs that
@@ -354,7 +368,7 @@ function noteReadMinutes(note: Note): number {
                 aria-selected={id === view}
                 aria-controls="note-body-panel"
                 tabIndex={id === view ? 0 : -1}
-                onClick={() => setView(id)}
+                onClick={() => changeView(id)}
               >
                 {VIEW_LABELS[id]}
               </button>

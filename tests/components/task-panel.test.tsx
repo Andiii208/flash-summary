@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { TaskPanel } from '../../src/renderer/components/TaskPanel'
 import { mount, click } from '../helpers/preact'
 import type { TaskProgressInfo, TaskRowInfo } from '../../src/shared/bridge'
+
+// 批7 (P29): 任务筛选进了 sessionStorage 快照（ui-state.ts），happy-dom 的
+// sessionStorage 在同一测试文件内跨用例共享——不清的话，前面用例点过的筛选
+// 会泄漏给后面「默认应是全部」的用例（真实应用每次冷启动都是空快照）。
+// app-shell.test.tsx 的同款 beforeEach 是既有先例。
+beforeEach(() => {
+  window.sessionStorage.clear()
+})
 
 describe('TaskPanel', () => {
   it('shows an empty state when no lesson is selected', () => {
@@ -444,5 +452,50 @@ describe('TaskPanel 批6 H21: 取消与显示更多的在途态', () => {
     expect(onMore).toHaveBeenCalledTimes(1)
     expect(more()?.textContent).toBe('加载中…')
     expect(more()?.disabled).toBe(true)
+  })
+})
+
+/**
+ * 批7 (P29, plan 2026-10-18-ux-audit-remediation)：任务筛选跨 tab / 往返恢复。
+ *
+ * 根因：filter 是 HistoryList 的本地 useState——tab 条件渲染即卸载重挂、
+ *  harvest/登录往返整页重载，两者都把它打回「全部」。修法同笔记五视图：
+ *  进 sessionStorage 快照（src/renderer/ui-state.ts），挂载读、切换写。
+ */
+describe('批7 P29: 任务筛选持久化（切 tab / 往返恢复）', () => {
+  const SNAPSHOT_KEY = 'seu-summary.ui-state.v1'
+  const readSnapshot = (): { taskFilter?: string } =>
+    JSON.parse(window.sessionStorage.getItem(SNAPSHOT_KEY) ?? '{}') as { taskFilter?: string }
+
+  const ROWS: TaskRowInfo[] = [
+    { id: 't-ok', lesson_id: 'l1', state: 'succeeded', failed_stage: null, error_message: null, created_at: '2026-09-04T00:00:00Z', updated_at: '2026-09-04T00:10:00Z', course_name: '数据结构', lesson_title: '第1讲' },
+    { id: 't-bad', lesson_id: 'l1', state: 'failed', failed_stage: 'transcribing', error_message: 'boom', created_at: '2026-09-04T01:00:00Z', updated_at: '2026-09-04T01:10:00Z', course_name: '数据结构', lesson_title: '第1讲' }
+  ]
+  const mountPanel = (): HTMLElement =>
+    mount(
+      <TaskPanel currentLesson="l1" running={false} busy={false} progress={null} history={ROWS} globalHistory={[]} onCreateRun={() => undefined} onRetry={() => undefined} onCancel={() => undefined} onDelete={() => undefined} onClearFinished={() => undefined} />
+    )
+
+  it('挂载时恢复快照里的筛选（模拟往返后的重挂载）', () => {
+    window.sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ taskFilter: 'failed' }))
+    const host = mountPanel()
+    expect(host.querySelector('.filter-chips .active')?.textContent).toBe('失败/取消')
+    // 筛选真的生效：只剩失败行
+    expect(host.querySelectorAll('.history-row')).toHaveLength(1)
+    expect(host.textContent).toContain('boom')
+  })
+
+  it('切换筛选即写回快照', () => {
+    const host = mountPanel()
+    click(Array.from(host.querySelectorAll('.filter-chips button')).find((b) => b.textContent === '已完成') ?? null)
+    expect(readSnapshot().taskFilter).toBe('succeeded')
+    expect(host.querySelector('.filter-chips .active')?.textContent).toBe('已完成')
+  })
+
+  it('快照里的无效筛选值回落「全部」', () => {
+    window.sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ taskFilter: 'nonsense' }))
+    const host = mountPanel()
+    expect(host.querySelector('.filter-chips .active')?.textContent).toBe('全部')
+    expect(host.querySelectorAll('.history-row')).toHaveLength(2)
   })
 })

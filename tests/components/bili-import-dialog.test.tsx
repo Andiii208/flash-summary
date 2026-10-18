@@ -1,10 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { act } from 'preact/test-utils'
 import { render } from 'preact'
 import { BiliImportDialog } from '../../src/renderer/components/BiliImportDialog'
 import { mount, click, input } from '../helpers/preact'
 import { waitFor } from '../helpers/wait-for'
 import type { SeuSummaryBridge } from '../../src/shared/bridge'
+
+// 批7 (P30): 二维码编码器换成可操控的间谍——其余用例默认立即成功（与真实
+// 库一致），P30 用例喂 reject 复现「渲染失败」这条罕见路径。被 mock 的只是
+// 第三方图像编码器，登录/轮询/导入链路仍走真代码与 bridge 桩。
+const qrEncode = vi.hoisted(() => ({ toDataURL: vi.fn() }))
+vi.mock('qrcode', () => ({ default: qrEncode }))
+
+beforeEach(() => {
+  qrEncode.toDataURL.mockReset()
+  qrEncode.toDataURL.mockResolvedValue('data:image/png;base64,QR')
+})
 
 const RESOLVE_PAYLOAD = {
   bvid: 'BV1GJ411x7h7',
@@ -410,5 +421,112 @@ describe('BiliImportDialog 批6 H21: busy 兜底与背衬守卫', () => {
     await flush()
     // 落定后对话框自己关（onImported 的正常收尾），背衬守卫随之解除
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+/**
+ * 批7 (P28/P30, plan 2026-10-18-ux-audit-remediation)：扫码等待期的冻结态与
+ * 二维码渲染失败的死胡同。
+ *
+ * P28 根因：登录相位 qr 下预览/分P 选择区未禁用也未隐藏——「待导入集合」
+ * pendingPages 在点击那一刻冻结，「可见选择态 preview.selected」却是另一份
+ * 真相，晚到的编辑不进 pending：用户看着选了 A、实际导了 B。
+ * P30 根因：QRCode.toDataURL 的 catch 只改一行状态文案、未提供任何可扫描的
+ * 替代物，轮询却继续；重新取码只能靠关窗重开（open 复位会清掉已选分P）。
+ */
+describe('BiliImportDialog 批7 P28: 扫码等待期选择区冻结', () => {
+  // 6 个分P → 越过 manyPages 阈值（>5），全选/清空工具行才会渲染。
+  const MANY_PAGES = {
+    bvid: 'BV1GJ411x7h7',
+    requestedPage: null,
+    title: '线性代数全集',
+    coverUrl: '',
+    upMid: 5,
+    pages: Array.from({ length: 6 }, (_, i) => ({ page: i + 1, cid: i + 1, part: `P${i + 1} 第${i + 1}讲`, duration: 300 }))
+  }
+
+  it('等待扫码期间分P chip 与全选/清空禁用（不隐藏——布局稳定、选择仍看得见）', async () => {
+    const bridge = makeBridge({
+      resolve: vi.fn(async () => ({ ok: true, value: MANY_PAGES })),
+      loginStatus: vi.fn(async () => ({ ok: true, value: { status: 'waiting' as const } }))
+    })
+    const host = await resolveTo(makeProps(bridge))
+    expect(host.querySelectorAll('.bili-chip')).toHaveLength(6)
+    const main = (): HTMLButtonElement => host.querySelector('.bili-import-btn') as HTMLButtonElement
+    click(main())
+    await flush()
+    await waitFor(() => expect(main().textContent).toContain('等待扫码…'))
+    expect(main().disabled).toBe(true)
+    // 冻结：chip 与工具行按钮全禁用，但一个都没少（隐藏会改动布局）
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('.bili-chip')]
+    expect(chips).toHaveLength(6)
+    expect(chips.every((c) => c.disabled)).toBe(true)
+    const tools = [...host.querySelectorAll<HTMLButtonElement>('.bili-pages-tools button')]
+    expect(tools.map((b) => b.textContent)).toEqual(['全选', '清空'])
+    expect(tools.every((b) => b.disabled)).toBe(true)
+    // 原生事件派发绕过 disabled 的激活抑制——量的正是 chip 的同一 onClick：
+    // 冻结期编辑必须被忽略（否则「看着选了 A、实际导了 B」）。
+    chips[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(host.querySelectorAll('.bili-chip')[0]!.getAttribute('aria-pressed')).toBe('true')
+    tools[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(host.querySelector('.bili-selected-note')?.textContent).toContain('已选 1/6')
+  })
+
+  it('二维码过期/失效后选择区解冻（点主按钮会按当前选择重新冻结再取码）', async () => {
+    const loginStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, value: { status: 'expired' as const } })
+      .mockResolvedValue({ ok: true, value: { status: 'waiting' as const } })
+    const bridge = makeBridge({
+      resolve: vi.fn(async () => ({ ok: true, value: MANY_PAGES })),
+      loginStatus
+    })
+    const host = await resolveTo(makeProps(bridge))
+    const main = (): HTMLButtonElement => host.querySelector('.bili-import-btn') as HTMLButtonElement
+    click(main())
+    await flush()
+    await waitFor(() => expect(main().textContent).toContain('等待扫码…'))
+    // expired：主按钮与选择区一起放回可编辑（恢复动作的入口）
+    await waitFor(() => expect(main().disabled).toBe(false))
+    expect([...host.querySelectorAll<HTMLButtonElement>('.bili-chip')].every((c) => c.disabled)).toBe(false)
+    expect([...host.querySelectorAll<HTMLButtonElement>('.bili-pages-tools button')].every((b) => b.disabled)).toBe(false)
+    // 解冻后编辑真的能改选择（与冻结期对照）
+    const chips = [...host.querySelectorAll<HTMLButtonElement>('.bili-chip')]
+    chips[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await flush()
+    expect(host.querySelectorAll('.bili-chip')[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.bili-selected-note')?.textContent).toContain('已选 2/6')
+  })
+})
+
+describe('BiliImportDialog 批7 P30: 二维码渲染失败的兜底', () => {
+  it('渲染失败给出 qrUrl 链接文本 + 「重新获取二维码」，重取即重走取码流程', async () => {
+    qrEncode.toDataURL.mockRejectedValueOnce(new Error('canvas unavailable'))
+    const bridge = makeBridge()
+    const host = await resolveTo(makeProps(bridge))
+    click(host.querySelector('.bili-import-btn'))
+    await flush()
+    await waitFor(() => expect(host.querySelector('[data-testid="bili-qr-fallback"]')).not.toBeNull())
+    // 没有图，但有链接文本（选中即复制）与状态行如实说明
+    expect(host.querySelector('.bili-qr img')).toBeNull()
+    expect(host.querySelector('[data-testid="bili-qr-url"]')?.textContent).toBe('https://passport.bilibili.com/qr?qrcode_key=K1')
+    expect(host.querySelector('.bili-qr-status')?.textContent).toContain('二维码图片渲染失败')
+    expect(host.querySelector('.bili-qr-hint')?.textContent).toContain('链接与登录轮询仍然有效')
+    // 轮询没有停：主按钮仍读「等待扫码…」+ 禁用（等待支不变）
+    const main = (): HTMLButtonElement => host.querySelector('.bili-import-btn') as HTMLButtonElement
+    expect(main().textContent).toContain('等待扫码…')
+    expect(main().disabled).toBe(true)
+    // 「重新获取二维码」= 重走 startLoginFlow（busy 三件套：获取中… + disabled）
+    const retry = (): HTMLButtonElement => host.querySelector('.bili-qr-fallback button') as HTMLButtonElement
+    expect(retry().textContent).toBe('重新获取二维码')
+    click(retry())
+    await flush()
+    expect(bridge.bilibili.login).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(host.querySelector('.bili-qr img')).not.toBeNull())
+    // 新码渲染成功：兜底区撤下，回到正常扫码态
+    expect(host.querySelector('[data-testid="bili-qr-fallback"]')).toBeNull()
+    expect(host.querySelector('.bili-qr-hint')?.textContent).toContain('扫一扫')
   })
 })

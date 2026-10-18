@@ -69,7 +69,7 @@ function StudyGroup({ label, count, hint, children }: StudyGroupProps): JSX.Elem
       {showBody ? (
         children
       ) : count > 0 ? null : hint != null ? (
-        <p class="study-hint">{hint}</p>
+        <p class="msg">{hint}</p>
       ) : null}
     </section>
   )
@@ -117,7 +117,7 @@ export function MyStudyPanel(props: MyStudyPanelProps): JSX.Element {
         {props.headerAction}
       </div>
       {empty ? (
-        <p class="study-hint">
+        <p class="msg">
           在下方「全部课程」里找到你的课，点课程行右侧的星标收藏；生成笔记后它会自动出现在这里。
         </p>
       ) : (

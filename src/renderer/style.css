@@ -662,7 +662,9 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
    显式 margin:0（.sidebar-head h2 / .course-browser-head h2 / .dialog-title），
    这两处 h3 漏了，每个组头白占 25px。密度整改先割这里。 */
 .study-panel-head h3, .study-group-head { margin: 0; }
-.study-hint { margin: 0; padding: 0 var(--space-hair); font-size: var(--font-size-xs); line-height: var(--leading-relaxed); color: var(--text-muted); }
+/* 批7 (P31): .study-hint 独立定义已删——分组空态/提示小字收敛到 .msg 单一角色
+   （SKILL §2「同一视觉角色只允许一处定义」；此前 .study-hint / .settings-hint /
+   .msg / .about-note 四套并行）。MyStudyPanel 的两处空态改挂 .msg。 */
 /* 批4 (plan 2026-09-20, P9/D5): 「我的学习」标题行——入口键由调用方从
    headerAction 传进来（侧栏给的是全屏展开图标键）。 */
 .study-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -1529,7 +1531,9 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
   background: color-mix(in srgb, var(--danger) 8%, var(--surface));
   font-size: var(--font-size-sm); color: var(--danger);
 }
-.settings-hint.migration-restart { color: var(--warning); font-weight: 550; }
+/* 批7 (P31): .settings-hint 独立定义已删，提示小字统一走 .msg；这里只是
+   「迁移完成需重启」这条提示的状态修饰（警告色 + 半粗），不是第二个角色。 */
+.msg.migration-restart { color: var(--warning); font-weight: 550; }
 .task-status .btn.small { margin-top: 10px; }
 /* 批2: 进度条 + 百分比读数同行。 */
 .task-progress-row { display: flex; align-items: center; gap: var(--space-2); }
@@ -2007,7 +2011,8 @@ textarea.qa-input { resize: vertical; min-height: 44px; line-height: var(--leadi
 .settings-row { display: flex; align-items: center; gap: var(--space-2); margin-bottom: 8px; flex-wrap: wrap; }
 .settings-row:last-child { margin-bottom: 0; }
 .settings-label { flex-shrink: 0; color: var(--text-muted); font-size: var(--font-size-sm); width: 64px; }
-.settings-hint { color: var(--text-muted); font-size: var(--font-size-sm); }
+/* 批7 (P31): .settings-hint 独立定义已删——会话信息/备份提示/迁移进度/重启
+   提示四处统一挂 .msg（同一视觉角色只允许一处定义，SKILL §2）。 */
 .settings-path {
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
@@ -2983,6 +2988,10 @@ button.concept-ref:hover { color: var(--accent); }
   color: var(--accent);
 }
 .bili-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 批7 (P28): 扫码等待期的冻结态——禁用而不隐藏（布局稳定）。opacity 降档 +
+   not-allowed 光标，与 hover/active 的彩色反馈明确区分开。 */
+.bili-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+.bili-chip:disabled:hover { border-color: var(--border); color: var(--text-secondary); }
 .bili-pages-tools { display: flex; gap: var(--space-2); align-items: center; }
 .bili-pages-tools .btn { padding: 2px 10px; font-size: var(--font-size-xs); }
 .bili-import-btn { width: 100%; }
@@ -2999,6 +3008,23 @@ button.concept-ref:hover { color: var(--accent); }
 .bili-qr img { border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: #fff; }
 .bili-qr-hint { font-size: var(--font-size-sm); color: var(--text); }
 .bili-qr-status { font-size: var(--font-size-xs); color: var(--text-muted); }
+/* 批7 (P30): 二维码渲染失败的兜底区——链接文本可选中即复制，不断词换行
+   （passport URL 无空格，不换行会撑破卡片）。gap 走 icon 档（纵排小块内）。 */
+.bili-qr-fallback { display: flex; flex-direction: column; align-items: center; gap: var(--space-icon); }
+.bili-qr-fallback .msg { text-align: center; }
+.bili-qr-url {
+  display: block;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 
 /* ==========================================================================
    批4 (plan 2026-09-28 H3): SVG 内的行内 markdown —— md-lite token 的表现映射。

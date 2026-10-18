@@ -114,3 +114,30 @@ describe('MyStudyPanel (M2 批 A: 我的学习聚合区)', () => {
     expect(expanded.querySelector('.course-mono')).toBeNull()
   })
 })
+
+/**
+ * 批7 (P31, plan 2026-10-18-ux-audit-remediation)：提示小字收敛到 .msg 单一
+ * 角色（SKILL §2「同一视觉角色只允许一处定义」）。
+ *
+ * 根因：.study-hint / .settings-hint / .msg / .about-note 四套并行定义，逐处
+ * 新建 class 而未收敛；SKILL 的两种空态纪律不在 style-scale 钉子范围内，
+ * 漂移不会被门禁拦住。修法：删 .study-hint / .settings-hint 独立定义，
+ * 分组空态与设置提示统一挂 .msg（钉子见 tests/style-scale.test.ts）。
+ */
+describe('批7 P31: 分组空态改用 .msg（.study-hint 已删）', () => {
+  it('三组全空时的引导小字走 .msg，不再是 .study-hint', () => {
+    const host = mount(<MyStudyPanel {...baseProps()} />)
+    expect(host.querySelector('.study-hint')).toBeNull()
+    const msg = host.querySelector('.msg')
+    expect(msg?.textContent).toContain('星标收藏')
+  })
+
+  it('分组空态（已提取/我的收藏）同样走 .msg', () => {
+    // 同课推荐组有内容 → 走分组渲染支；已提取/我的收藏为空 → 各自的空态小字
+    const host = mount(<MyStudyPanel {...baseProps({ sameCourses: SAME })} />)
+    expect(host.querySelector('.study-hint')).toBeNull()
+    const hints = [...host.querySelectorAll('.msg')].map((m) => m.textContent ?? '')
+    expect(hints.some((t) => t.includes('还没有生成过笔记'))).toBe(true)
+    expect(hints.some((t) => t.includes('点课程行右侧的星标'))).toBe(true)
+  })
+})

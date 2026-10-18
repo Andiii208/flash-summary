@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'fs'
+import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 
 /**
@@ -772,5 +772,44 @@ describe('宽屏吃空白批1（plan 2026-09-22-wide-screen-blank-space）', () 
     expect(bodyOf('.welcome-guide-pair')).toContain('display: flex')
     expect(bodyOf('.welcome-guide-pair')).toContain('flex-wrap: wrap')
     expect(bodyOf('.welcome-guide-pair .welcome-guide')).toContain('flex: 1 1 460px')
+  })
+})
+
+/**
+ * 批7 (P31, plan 2026-10-18-ux-audit-remediation)：提示小字收敛到 .msg 单一
+ * 角色（SKILL §2「同一视觉角色只允许一处定义」）。
+ *
+ * 漂移史：空态/提示小字逐处新建 class——.study-hint / .settings-hint / .msg /
+ * .about-note 四套并行，而 style-scale 的钉子只覆盖 gap/line-height/
+ * letter-spacing token 与 padding allowlist，抓不住「同一角色多处定义」。
+ * 修法：删 .study-hint / .settings-hint 独立定义，MyStudyPanel 分组空态与
+ * SettingsPanel 的设置提示统一挂 .msg；这里把「定义只剩一处 + 组件只挂 .msg」
+ * 钉住，谁再新建第五套谁红。
+ */
+describe('批7 P31: 提示小字单一角色（.study-hint/.settings-hint 已删）', () => {
+  it('style.css 里 .study-hint / .settings-hint 的独立定义不再存在（注释已剥离）', () => {
+    expect(stripped).not.toContain('.study-hint')
+    expect(stripped).not.toContain('.settings-hint')
+  })
+
+  it('.msg 仍是那个唯一的提示小字角色，.migration-restart 只是它的状态修饰', () => {
+    expect(stripped).toContain('.msg {')
+    // 重启提示的警告色是 .msg 上的修饰类，不是第二个独立定义
+    expect(stripped).toContain('.msg.migration-restart')
+  })
+
+  it('renderer 组件不再挂 study-hint / settings-hint class（统一 .msg）', () => {
+    const rendererDir = join(repoRoot, 'src', 'renderer')
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = join(dir, e.name)
+        if (e.isDirectory()) return walk(full)
+        return e.name.endsWith('.tsx') ? [full] : []
+      })
+    const offenders = walk(rendererDir).filter((file) => {
+      const src = readFileSync(file, 'utf8')
+      return src.includes('study-hint') || src.includes('settings-hint')
+    })
+    expect(offenders.map((f) => f.slice(repoRoot.length + 1))).toEqual([])
   })
 })

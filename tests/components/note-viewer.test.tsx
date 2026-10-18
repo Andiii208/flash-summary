@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { NoteViewer } from '../../src/renderer/components/NoteViewer'
 import { mount, click, input } from '../helpers/preact'
 import { render } from 'preact'
@@ -47,6 +47,14 @@ const ATTACHMENT = {
   at: 300,
   dataUrl: 'data:image/jpeg;base64,Zm9v'
 }
+
+// 批7 (P29): 五视图进了 sessionStorage 快照（ui-state.ts），而 happy-dom 的
+// sessionStorage 在同一测试文件内跨用例共享——不清的话，前面用例点过的视图
+// 会泄漏给后面「默认应是详细笔记」的用例（与真实应用每次冷启动都是空快照
+// 不同）。app-shell.test.tsx 的同款 beforeEach 是既有先例。
+beforeEach(() => {
+  window.sessionStorage.clear()
+})
 
 describe('NoteViewer', () => {
   it('shows the placeholder when there is no note', () => {
@@ -1375,5 +1383,40 @@ describe('批6 H21: 复制 Markdown 的在途态', () => {
     expect(button?.disabled).toBe(false)
     click(button ?? null)
     expect(onCopy).toHaveBeenCalledOnce()
+  })
+})
+
+/**
+ * 批7 (P29, plan 2026-10-18-ux-audit-remediation)：五视图跨 tab / 平台往返恢复。
+ *
+ * 根因：view 是 NoteViewer 的本地 useState——tab 条件渲染即卸载重挂（App.tsx
+ * 的 tab 分支），harvest/登录往返更是整页重载，两者都把它打回「详细笔记」。
+ * 修法：当前视图进 sessionStorage 快照（src/renderer/ui-state.ts，与 tab/侧栏
+ * 同一把钥匙），挂载时读、切换时写。滚动位置不做（写入频率高、收益低）。
+ */
+describe('批7 P29: 五视图持久化（切 tab / 往返恢复）', () => {
+  const SNAPSHOT_KEY = 'seu-summary.ui-state.v1'
+  const readSnapshot = (): { noteView?: string } =>
+    JSON.parse(window.sessionStorage.getItem(SNAPSHOT_KEY) ?? '{}') as { noteView?: string }
+
+  it('挂载时恢复快照里的视图（模拟往返后的重挂载）', () => {
+    window.sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ noteView: 'key_points' }))
+    const host = mount(<NoteViewer note={NOTE} />)
+    expect(host.querySelector('.note-body')?.getAttribute('data-view')).toBe('key_points')
+    const active = host.querySelector('.note-tabs button.active')
+    expect(active?.textContent).toBe('要点')
+  })
+
+  it('切换视图即写回快照', () => {
+    const host = mount(<NoteViewer note={NOTE} />)
+    const standard = Array.from(host.querySelectorAll('.note-tabs button')).find((b) => b.textContent === '标准总结') ?? null
+    click(standard)
+    expect(readSnapshot().noteView).toBe('standard')
+  })
+
+  it('快照里的无效视图值回落「详细笔记」（防篡改/旧值）', () => {
+    window.sessionStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ noteView: 'not-a-view' }))
+    const host = mount(<NoteViewer note={NOTE} />)
+    expect(host.querySelector('.note-body')?.getAttribute('data-view')).toBe('detailed')
   })
 })

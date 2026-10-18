@@ -37,6 +37,7 @@ import { useConfigDomain } from './hooks/use-config-domain'
 import { useNotesDomain, type NotesDomain } from './hooks/use-notes-domain'
 import { useTasksDomain, isActiveState, type TasksDomain } from './hooks/use-tasks-domain'
 import { SettingsPanel } from './components/SettingsPanel'
+import { loadPersistedUi, savePersistedUi } from './ui-state'
 
 type MainTab = 'tasks' | 'notes' | 'settings'
 
@@ -94,48 +95,11 @@ export function sidebarMetaLine(
  *  the user lands back at the top of a collapsed tree (field 2026-09-04).
  *  sessionStorage (2026-09-05): the snapshot must survive those same-window
  *  navigations but NOT a cold start — opening the app always lands on the
- *  clean home view (no lesson, tasks tab), per the 2026-09-05 UX plan. */
-const UI_STATE_KEY = 'seu-summary.ui-state.v1'
+ *  clean home view (no lesson, tasks tab), per the 2026-09-05 UX plan.
+ *  批7 (P29): 快照的键/形状/读写抽到 ui-state.ts——笔记五视图与任务筛选也纳入
+ *  这份快照（它们原是组件本地 state，切 tab / 平台往返即重置），组件侧直接读写。 */
+
 const HARVEST_SEQ_KEY = 'seu-summary.harvest-seq.v1'
-
-interface PersistedUiState {
-  expanded: string[]
-  currentLesson: string
-  allCoursesOpen: boolean
-  tab: MainTab
-  sidebarCollapsed: boolean
-  /** 批3 (P1): 拖拽后的侧栏宽度（CSS px）——与 sidebarCollapsed 同生命周期。 */
-  sidebarWidth: number
-  /** 批6 (P12): 「焦点课程」——快照从「用户在哪」扩到「用户在干什么」的唯一
-   *  新维度：进全屏浏览器 / 发起 harvest 时写入，harvest 往返返回后按它展开 +
-   *  开组 + 滚进可视区（用户抓目录前通常没有选中课时，currentLesson 为空，
-   *  落地即干净主页 = 要重新找课）。courseBrowserOpen 本身仍不持久化——
-   *  2026-09-13 决定（往返后落全屏浮层会盖住登录态）继续成立。 */
-  focusedCourseId: string
-  /** 批6 (P12): 焦点课当时的搜索词——用户往往正是搜到这门课才去抓目录，
-   *  往返后搜索框清空是「重新找一遍课程」的同源场景，恢复焦点课时一并写回。 */
-  query: string
-}
-
-function loadPersistedUi(): Partial<PersistedUiState> {
-  try {
-    const raw = window.sessionStorage.getItem(UI_STATE_KEY)
-    if (raw == null) return {}
-    const parsed = JSON.parse(raw) as Partial<PersistedUiState>
-    return parsed != null && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function savePersistedUi(patch: Partial<PersistedUiState>): void {
-  try {
-    const next = { ...loadPersistedUi(), ...patch }
-    window.sessionStorage.setItem(UI_STATE_KEY, JSON.stringify(next))
-  } catch {
-    // Persistence is an enhancement; quota/private-mode failures stay silent.
-  }
-}
 
 function readHarvestSeq(): number {
   try {
@@ -204,7 +168,12 @@ function writeWindowHintSkip(): void {
 
 export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
   // 批C: the active tab survives renderer reloads (harvest/login navigation).
-  const [tab, setTabState] = useState<MainTab>(() => loadPersistedUi().tab ?? 'tasks')
+  // 批7 (P29): 快照字段在 ui-state.ts 里是宽字面量（组件共用一份形状），这里
+  // 用集合收窄回 MainTab——顺带防住被篡改的 sessionStorage 值。
+  const [tab, setTabState] = useState<MainTab>(() => {
+    const persisted = loadPersistedUi().tab
+    return persisted === 'notes' || persisted === 'settings' ? persisted : 'tasks'
+  })
   const setTab = useCallback((next: MainTab): void => {
     setTabState(next)
     savePersistedUi({ tab: next })

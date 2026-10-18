@@ -102,6 +102,17 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
    *  `else if (poll.status === 'expired') bilibiliQr = null`），此后轮询只会回
    *  'inactive'——两个值都算「这张码不能用了，恢复动作是重新取码」。 */
   const qrStale = loginPhase === 'qr' && (qrScanStatus === 'expired' || qrScanStatus === 'inactive')
+  /** 批7 (P28): 扫码等待期（qr 相位且这张码还有效）——「待导入集合」在点
+   *  「扫码登录后导入」那一刻就已冻结（pendingPages），此后对分P选择区的编辑
+   *  会被静默忽略：用户看着选了 A、实际导入的是 B。等待期禁用（**不隐藏**——
+   *  布局保持稳定，冻结的选择仍然看得见）分P chip 与全选/清空；码过期/失效
+   *  （qrStale）时解冻——那时点主按钮会重新冻结当前选择再取码。 */
+  const selectionFrozen = loginPhase === 'qr' && !qrStale
+  /** 批7 (P30): 二维码渲染失败的死胡同兜底——保留 qrUrl 文本与「重新获取二维码」
+   *  按钮。此前 catch 只改一行状态文案，轮询却继续：用户既没有可扫的码，也只能
+   *  靠关窗重开（open 复位会连已选分P一起清掉）。 */
+  const [qrUrl, setQrUrl] = useState<string | null>(null)
+  const [qrRenderFailed, setQrRenderFailed] = useState(false)
 
   // A fresh resolve/import surface per open: a stale preview from a previous
   // session must not survive into the next one. onSessionRefresh is a stable
@@ -116,6 +127,8 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
       setQrImage(null)
       setQrStatus('')
       setQrScanStatus(null)
+      setQrUrl(null)
+      setQrRenderFailed(false)
       setBusy(false)
       setBusyKind(null)
       onSessionRefresh()
@@ -224,11 +237,18 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
       // 新码的等待窗口从第一刻起算：清掉上一张码的子态，首个轮询 tick 之前
       // 按钮就已是「等待扫码…」+ 禁用（不能因为上一张码过期而留一个可点的缝）。
       setQrScanStatus(null)
+      // 批7 (P30): qrUrl 先落状态再渲染——渲染失败时它成为唯一的可扫载体。
+      setQrUrl(res.value.qrUrl)
+      setQrRenderFailed(false)
       try {
         const dataUrl = await QRCode.toDataURL(res.value.qrUrl, { margin: 1, width: 220 })
         setQrImage(dataUrl)
       } catch {
-        setQrStatus('二维码渲染失败，但登录轮询仍在进行，请用手机App确认')
+        // 批7 (P30): 死胡同变有出路——给出 qrUrl 文本（可复制链接）+ 一颗
+        // 「重新获取二维码」（重取即重走取码流程）。轮询仍在继续，状态行
+        // 如实说明，不谎称「请用手机App确认」这种没有码可扫的指引。
+        setQrRenderFailed(true)
+        setQrStatus('二维码图片渲染失败——可复制下方链接到手机浏览器打开登录，或点「重新获取二维码」重试；轮询仍在继续')
       }
     } finally {
       setBusy(false)
@@ -241,7 +261,8 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
     // 再点一次会重新取码，把手机上那张已经扫过的码作废。
     // 评审补口: 守卫只覆盖「还在等」这一支；过期/失效（qrStale）时点它是**恢复**
     // 动作（重新取码），正是状态行让用户做的事，不能一起挡掉。
-    if (preview == null || busy || (loginPhase === 'qr' && !qrStale)) return
+    // 批7 (P28): 守卫与选择区禁用同源（selectionFrozen），一份真相。
+    if (preview == null || busy || selectionFrozen) return
     if (preview.selected.length === 0) {
       toast('请至少选择一个分P', 'error')
       return
@@ -319,7 +340,8 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
                     type="button"
                     class={`bili-chip${active ? ' active' : ''}`}
                     aria-pressed={active}
-                    title={p.part !== '' ? p.part : `P${p.page}`}
+                    disabled={selectionFrozen}
+                    title={selectionFrozen ? '扫码等待期间不能修改——将导入下方已冻结的选择' : p.part !== '' ? p.part : `P${p.page}`}
                     onClick={() => setPreview({ ...preview, selected: togglePage(preview.selected, p.page) })}
                   >
                     {p.part !== '' ? p.part : `P${p.page}`}
@@ -329,10 +351,10 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
             </div>
             {manyPages && (
               <div class="bili-pages-tools">
-                <button class="btn small ghost" onClick={() => setPreview({ ...preview, selected: preview.pages.map((p) => p.page) })}>
+                <button class="btn small ghost" disabled={selectionFrozen} onClick={() => setPreview({ ...preview, selected: preview.pages.map((p) => p.page) })}>
                   全选
                 </button>
-                <button class="btn small ghost" onClick={() => setPreview({ ...preview, selected: [] })}>
+                <button class="btn small ghost" disabled={selectionFrozen} onClick={() => setPreview({ ...preview, selected: [] })}>
                   清空
                 </button>
                 <span class="bili-meta bili-selected-note">
@@ -362,10 +384,10 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
             而 open 复位会把 preview 与已选分P 一起清掉。 */}
         <button
           class="btn primary bili-import-btn"
-          disabled={busy || (loginPhase === 'qr' && !qrStale) || preview == null || preview.selected.length === 0}
+          disabled={busy || selectionFrozen || preview == null || preview.selected.length === 0}
           onClick={onImportClick}
         >
-          {busyKind === 'import' ? '导入中…' : busyKind === 'login' ? '登录中…' : loginPhase === 'qr' && !qrStale ? '等待扫码…' : loggedIn ? '导入并生成笔记' : '扫码登录后导入'}
+          {busyKind === 'import' ? '导入中…' : busyKind === 'login' ? '登录中…' : selectionFrozen ? '等待扫码…' : loggedIn ? '导入并生成笔记' : '扫码登录后导入'}
         </button>
         {/* 声明批5: 边界说明放在动作旁边——用户正要点「导入」，此刻才看得进去。
             说的是应用实际做了什么（拒绝付费内容、只要低清晰度），不是免责套话。 */}
@@ -375,7 +397,21 @@ export function BiliImportDialog({ bridge, open, sessionState, onSessionRefresh,
         {loginPhase === 'qr' && (
           <div class="bili-qr">
             {qrImage != null && <img src={qrImage} alt="B站登录二维码" width={220} height={220} />}
-            <div class="bili-qr-hint">使用B站App「扫一扫」登录，确认后自动继续导入</div>
+            {/* 批7 (P30): 渲染失败的兜底——qrUrl 文本（选中即复制）+ 重新取码按钮。
+                链接是 passport 域的登录 URL，只在对话框内展示、不做自动跳转
+                （AGENTS.md：打开外部网址只走 main 侧固定常量）。 */}
+            {qrRenderFailed && qrUrl != null && (
+              <div class="bili-qr-fallback" data-testid="bili-qr-fallback">
+                <p class="msg">二维码图片渲染失败。可复制下面这个链接，在手机浏览器打开完成登录：</p>
+                <code class="bili-qr-url" data-testid="bili-qr-url">
+                  {qrUrl}
+                </code>
+                <button class="btn small" disabled={busy} onClick={() => void startLoginFlow()}>
+                  {busyKind === 'login' ? '获取中…' : '重新获取二维码'}
+                </button>
+              </div>
+            )}
+            <div class="bili-qr-hint">{qrRenderFailed ? '链接与登录轮询仍然有效，确认后会自动继续导入' : '使用B站App「扫一扫」登录，确认后自动继续导入'}</div>
             <div class="bili-qr-status">{qrStatus}</div>
           </div>
         )}

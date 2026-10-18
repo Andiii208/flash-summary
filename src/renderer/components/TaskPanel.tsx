@@ -10,6 +10,7 @@ import { ProgressBar } from './ProgressBar'
 import { EmptyState } from './EmptyState'
 import { PageHeader } from './PageHeader'
 import { LessonChip, type LessonChipLesson } from './LessonChip'
+import { loadPersistedUi, savePersistedUi } from '../ui-state'
 import { Dialog } from '../ui/Dialog'
 
 export interface TaskPanelProps {
@@ -52,6 +53,12 @@ const FILTER_LABELS: Array<{ id: HistoryFilter; label: string }> = [
   { id: 'succeeded', label: '已完成' },
   { id: 'failed', label: '失败/取消' }
 ]
+
+/** 批7 (P29): 恢复快照里的任务筛选——无效/缺失值回落「全部」。 */
+function initialFilter(): HistoryFilter {
+  const persisted = loadPersistedUi().taskFilter
+  return FILTER_LABELS.find((f) => f.id === persisted)?.id ?? 'all'
+}
 
 function matchFilter(row: TaskRowInfo, filter: HistoryFilter): boolean {
   if (filter === 'all') return true
@@ -322,7 +329,13 @@ interface HistoryListProps {
 }
 
 function HistoryList({ history, onRetry, onCancel, onDelete, onClearFinished, onOpenNote, onReportError }: HistoryListProps): JSX.Element {
-  const [filter, setFilter] = useState<HistoryFilter>('all')
+  // 批7 (P29): 筛选进 sessionStorage 快照（ui-state.ts）——切 tab 卸载重挂、
+  //  平台往返整页重载后都恢复（此前一律回「全部」）。
+  const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
+  const changeFilter = (next: HistoryFilter): void => {
+    setFilter(next)
+    savePersistedUi({ taskFilter: next })
+  }
   const [confirmClear, setConfirmClear] = useState(false)
   const { busy: rowBusy, run: withRowBusy } = useRowBusy()
   if (history.length === 0) return <p class="msg">暂无任务</p>
@@ -333,7 +346,7 @@ function HistoryList({ history, onRetry, onCancel, onDelete, onClearFinished, on
       <div class="history-tools">
         <div class="filter-chips" role="group" aria-label="任务筛选">
           {FILTER_LABELS.map((f) => (
-            <button key={f.id} class={`chip${filter === f.id ? ' active' : ''}`} onClick={() => setFilter(f.id)}>
+            <button key={f.id} class={`chip${filter === f.id ? ' active' : ''}`} onClick={() => changeFilter(f.id)}>
               {f.label}
             </button>
           ))}
