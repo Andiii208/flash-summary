@@ -21,6 +21,7 @@ import { loadMainRenderer } from './nav-guard'
 import { sessionAwareFetch } from './net-fetch'
 import { SchoolClient } from './school/client'
 import { SerialTaskQueue } from './tasks/serial-queue'
+import { sweepInterruptedTasks } from './tasks/resume-sweep'
 import { BilibiliClient, type FetchLike } from './bilibili/client'
 import { harvestPlayPage, type PlayHarvestResult, type PlayPageTarget } from './school/play-harvest'
 import { loadProviderSettings, upsertProvider, deleteProvider, setBinding, clearBinding } from './providers/store'
@@ -197,6 +198,21 @@ export function createContext(overrides: Partial<{
     abortControllers: new Map(),
     pendingPdfExports: new Map(),
     idleListeners: new Set()
+  }
+
+  // 批2 (plan 2026-10-18, P18 · D1=A): 启动恢复 sweep——串行队列是进程内存态，
+  // 崩溃 / 重启 / 自动更新退出即装之后，DB 里的非终态行没有任何同步点，会永远
+  // 停在「排队中」（用户原话④「排队转写好像是假的」）。这里在启动时把它们如实
+  // 标为 failed（当前 stage 原样写进 failed_stage——「重试不丢进度」的前提，
+  // 见 resume-sweep.ts 头部），UI 提供「重试」自救。排在所有清扫之前：后面的
+  // activeLessonIds / 签名直链剪除看到的都是 reconcile 后的真相。
+  try {
+    const swept = sweepInterruptedTasks(db)
+    if (swept.length > 0) {
+      logger.info(`startup resume sweep marked ${swept.length} interrupted task(s) failed: ${swept.join(', ')}`)
+    }
+  } catch {
+    // The sweep must never brick startup.
   }
 
   // Startup cleanup: remove cache entries older than 24h (spec §9) and

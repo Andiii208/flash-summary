@@ -4,11 +4,12 @@
 
 ## [未发布]
 
-> 方案：docs/plans/2026-10-18-ux-audit-remediation.md **批1**（Andiii 试用 0.7.16 报障「音频提取失败: Cannot find module 'ffprobe-static'」——打包版每次转写必炸，high）。本批只修打包二进制解析，不动 IPC 桥面（smoke 不适用）。
+> 方案：docs/plans/2026-10-18-ux-audit-remediation.md **批1 + 批2**（Andiii 试用 0.7.16 报障「音频提取失败: Cannot find module 'ffprobe-static'」——打包版每次转写必炸，high；「排队转写功能好像是个假的，无法使用」——重启后任务永久卡死 + UI 自锁，high）。两批都不动 IPC 桥面（smoke 不适用）。
 
 ### 修复
 
 - **打包版转写 100% 炸在抽音阶段（P22-P24）**：根因是两套二进制解析机制并存——`ffmpeg.ts` 自带的 `requireBin()` 直接 `require('ffmpeg-static'/'ffprobe-static')`，而这两个包只是 devDependencies、又被 `build.files` 显式排除出 asar；`extractAudio` 探时长时又没透传 ffprobe 路径，回退 require 在打包后必然 MODULE_NOT_FOUND（ffmpeg 不炸只是因为所有调用点都注入了 `deps.ffmpeg`，唯一漏传的恰恰是 ffprobe 的内部探针）。修复：① 删掉 `requireBin`，`probeMedia/hasAudioStream/extractAudio/extractKeyframes(FromUrl)` 的可选路径参数默认值统一取 `binaries.ts` 的 `ffmpegPath()/ffprobePath()`（packaged-first 单一事实源，从调用形状上杜绝漏传）；② `extractAudio` 探时长显式透传 `ffprobePath()`；③ `binaries.ts` 去掉两处 npm require 回退，resources 二进制缺失时抛带期望路径（`<resources>/ffmpeg/<name>.exe`，extraResources 布局）的错误——不再把「打包缺失」伪装成「模块缺失」。dev 与测试环境仍解析 node_modules 里的同款二进制（按路径探测，零 require、零 electron import；打包运行时走不到该分支）。
+- **重启后排队/在跑任务永久卡死，UI 跟着自锁（P18-P21）**：任务队列是进程内存态，而任务行是唯一持久化状态，启动时两者没有任何同步点——自动推进只挂在运行中任务的成功回调上，崩溃 / 重启 / 自动更新「退出即装」之后都不会触发，DB 里的任务行永远停在「排队中」，界面照显排队、永远不会动（用户报障「排队转写好像是假的」的根因）；卡死的行还会让「运行中」状态永真，把排队行「启动」与失败行「重试」挡死。修复（诚实失败 + 用户重试，不做无人值守自动续跑——自动续跑会在用户不知情时花 ASR/API 的钱）：① **启动即结算**：应用启动时把上次中断的非终态行标记为失败，**它当时所在的阶段原样保留**（已下载的视频、已提取的音频、B 站字幕快路径在续跑时都会复用；只有产物缺失或过期才自动从更早的阶段重跑）——失败原因如实写成「上一次运行被中断（应用重启或异常退出）——点「重试」继续；产物缺失或过期时自动从更早阶段重跑」，不谎称「已取消」；② **UI 解锁**：排队行「启动」与失败行「重试」不再被「有任务在跑」禁用（主进程本就有界/同课/重复入队校验，点排队中的行会得到如实的「该任务已在队列中」），按钮提示也不再谎称「队列忙碌，轮到它会自动开始」；③ **口径统一**：队列满座时的提示数字取自主进程真实队列深度，渲染层原样展示，不再两边各说各话；④ **首任务不再假排队**：刚创建的任务不再闪一张「排队中（等待当前任务完成）」的卡（队列里并没有别的任务在它前面），改为等第一个阶段事件到达再亮卡。
 
 ### 改进（门禁）
 

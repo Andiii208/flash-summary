@@ -136,7 +136,17 @@ export function cleanOrphanAttachmentDirs(
   return removed
 }
 
-/** 在跑/排队任务的课时 id（崩溃残留的非终态行也算——它们随时可能被续跑）。 */
+/**
+ * 在跑/排队任务的课时 id。
+ *
+ * 批2 (plan 2026-10-18, P18)：启动 sweep（`resume-sweep.ts` 的
+ * sweepInterruptedTasks）已把崩溃残留的非终态行标成 failed，且排在所有清扫
+ * 之前——这里再看到的非终态行只剩本进程真正在跑/排队的任务。旧注释「崩溃
+ * 残留的非终态行也算——它们随时可能被续跑」是一句没有实现兑现的不实声明
+ * （重启后没有任何东西推进它们，用户原话④「排队转写好像是假的」即此）；随
+ * sweep 落地改成真话：残留行现在由用户点「重试」续跑（failed_stage 保留原
+ * stage，断点不丢）。
+ */
 export function activeLessonIds(db: Db): ReadonlySet<string> {
   try {
     const rows = db

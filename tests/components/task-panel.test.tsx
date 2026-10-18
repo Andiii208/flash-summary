@@ -41,7 +41,11 @@ describe('TaskPanel', () => {
     expect(queuedHost.querySelector('.task-percent')).toBeNull()
   })
 
-  it('批2: a queued row explains WHY 启动 is unavailable while the queue is busy', () => {
+  // 2026-10-18 批2 审查回补：原用例名 'a queued row explains WHY 启动 is
+  // unavailable while the queue is busy' 与 P19 修复后的产品行为相反（running
+  // 永真时「启动」依然可点，由紧随其后的 P19 用例钉住）——改名消除误导，
+  // 断言原样不动（running=false 时可点 + title 邀请点击这条既有口径不变）。
+  it('队列空闲时 pending 行的「启动」可点，title 如实证邀请点击', () => {
     const pending: TaskRowInfo = { ...ROW, id: 't-pending', state: 'pending' }
     const host = mount(
       <TaskPanel currentLesson="" running={false} busy={false} progress={null} history={[]} globalHistory={[pending]} onCreateRun={() => undefined} onRetry={() => undefined} onCancel={() => undefined} onDelete={() => undefined} onClearFinished={() => undefined} />
@@ -51,6 +55,35 @@ describe('TaskPanel', () => {
     // Nothing is running here, so the button is enabled and invites the click.
     expect(start.disabled).toBe(false)
     expect(start.title).toContain('立即开始')
+  })
+
+  // 批2 (plan 2026-10-18, P19): 重启后 DB 非终态行让 running 永真（旧自锁）。
+  // 现在 pending 行的「启动」不再被 running 挡死——旧 title「队列忙碌，轮到它
+  // 会自动开始」是谎称（没有任何东西推进它，用户原话④「排队转写好像是假的」）。
+  it('P19: 重启态（running 永真）下 pending 行的「启动」仍可点，话术不再谎称自动开始', () => {
+    const pending: TaskRowInfo = { ...ROW, id: 't-pending', state: 'pending' }
+    const onRetry = vi.fn()
+    const host = mount(
+      <TaskPanel currentLesson="" running busy={false} progress={null} history={[]} globalHistory={[pending]} onCreateRun={() => undefined} onRetry={onRetry} onCancel={() => undefined} onDelete={() => undefined} onClearFinished={() => undefined} />
+    )
+    const start = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === '启动') as HTMLButtonElement
+    expect(start.disabled).toBe(false)
+    expect(start.title).toBe('立即开始这个任务')
+    expect(start.title).not.toContain('自动开始')
+    click(start)
+    expect(onRetry).toHaveBeenCalledWith('t-pending')
+  })
+
+  it('P19: running 中失败行的「重试」同样放行（main 校验后排队跟在当前任务后）', () => {
+    const failed: TaskRowInfo = { ...ROW, id: 't-failed', state: 'failed', failed_stage: 'transcribing', error_message: 'boom' }
+    const onRetry = vi.fn()
+    const host = mount(
+      <TaskPanel currentLesson="" running busy={false} progress={null} history={[]} globalHistory={[failed]} onCreateRun={() => undefined} onRetry={onRetry} onCancel={() => undefined} onDelete={() => undefined} onClearFinished={() => undefined} />
+    )
+    const retry = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === '重试') as HTMLButtonElement
+    expect(retry.disabled).toBe(false)
+    click(retry)
+    expect(onRetry).toHaveBeenCalledWith('t-failed')
   })
 
   it('renders progress stage label, percent bar and error message on failure', () => {

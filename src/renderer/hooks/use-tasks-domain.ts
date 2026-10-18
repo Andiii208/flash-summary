@@ -86,17 +86,25 @@ export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: Tas
     async (taskId: string, queued: boolean): Promise<void> => {
       // B1: a queued task gets no progress card yet — the serial queue will
       // push progress events when its turn comes.
-      if (!queued) {
-        setProgress({ taskId, state: 'pending', stage: null, message: '排队中', percent: 0 })
-        setRunning(true)
-      }
+      // P21 (plan 2026-10-18): the FIRST task waits for its first stage event
+      // too. The old code lit a «排队中（等待当前任务完成）» card for it — a
+      // lie (nothing was ahead of it) that also flashed a «取消排队» action no
+      // real flow needed. `running` flips now so the panel shows its cancel
+      // affordance; the card lights up on the first stage event from main
+      // (runTask emits one immediately on dequeue).
+      // `firstTask` also owns the rollback: a failed launch must not clear
+      // `running` while another task is genuinely in flight (retry-while-busy
+      // passes queued=false with running=true).
+      const firstTask = !queued && !running
+      if (firstTask) setRunning(true)
       const res = await bridge.tasks.runAsync(taskId)
       if (!res.ok) {
-        if (!queued) setRunning(false)
+        if (firstTask) setRunning(false)
+        // P20: main 的拒绝话术带真实队列深度，这里原样展示（双口径的收口）。
         toast(res.error ?? '启动失败', 'error')
       }
     },
-    [bridge, toast]
+    [bridge, toast, running]
   )
 
   /** B1: how many tasks are queued/running right now (from the latest rows). */
@@ -124,7 +132,9 @@ export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: Tas
     const queued = running
     const activeCount = countActive()
     if (queued && activeCount >= 3) {
-      toast('已有 3 个任务在排队/运行，等一个完成再排吧', 'error')
+      // P20: 与 main 的 tasks:runAsync 拒绝话术同一句话（main 侧的数字是真实
+      // 队列深度 queue.members().length；这里是 renderer 视角的 DB 行数）。
+      toast(`已有 ${activeCount} 个任务在排队/运行，等一个完成再排吧`, 'error')
       return
     }
     if (globalHistory.some((row) => row.lesson_id === currentLesson && isActiveState(row.state))) {
@@ -152,10 +162,15 @@ export function useTasksDomain(bridge: SeuSummaryBridge, toast: Toast, deps: Tas
 
   const retryTask = useCallback(
     (taskId: string): void => {
-      if (running) return
+      // P19 (plan 2026-10-18): the `if (running) return` early-exit made
+      // «重试» a silent no-op whenever any task was in flight — and a
+      // crash-residue row kept `running` true forever, self-locking the UI
+      // (用户原话④的另一半). main's tasks:runAsync owns the queue invariants
+      // (bounded / one-per-lesson / no duplicates); a retry while busy simply
+      // queues behind the running task, same as «排队下一节».
       void launch(taskId, false)
     },
-    [running, launch]
+    [launch]
   )
 
   /** B5: cancel any queued/running task by id (row-level button too). */

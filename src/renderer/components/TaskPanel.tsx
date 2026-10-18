@@ -167,7 +167,6 @@ export function TaskPanel({
               <HistoryList
                 history={globalHistory}
                 onRetry={onRetry}
-                disabled={running}
                 onCancel={onCancel}
                 onDelete={onDelete}
                 onClearFinished={onClearFinished}
@@ -215,7 +214,6 @@ export function TaskPanel({
           <HistoryList
             history={history}
             onRetry={onRetry}
-            disabled={running}
             onCancel={onCancel}
             onDelete={onDelete}
             onClearFinished={onClearFinished}
@@ -314,7 +312,6 @@ function TaskStatusCard({ progress, taskRow, cancellable = false, onCancel }: Ta
 interface HistoryListProps {
   history: TaskRowInfo[]
   onRetry: (taskId: string) => void
-  disabled: boolean
   onCancel: (taskId: string) => void | Promise<void>
   onDelete: (taskId: string) => void | Promise<void>
   onClearFinished: () => void
@@ -324,7 +321,7 @@ interface HistoryListProps {
   onReportError?: (taskId: string) => void
 }
 
-function HistoryList({ history, onRetry, disabled, onCancel, onDelete, onClearFinished, onOpenNote, onReportError }: HistoryListProps): JSX.Element {
+function HistoryList({ history, onRetry, onCancel, onDelete, onClearFinished, onOpenNote, onReportError }: HistoryListProps): JSX.Element {
   const [filter, setFilter] = useState<HistoryFilter>('all')
   const [confirmClear, setConfirmClear] = useState(false)
   const { busy: rowBusy, run: withRowBusy } = useRowBusy()
@@ -400,13 +397,12 @@ function HistoryList({ history, onRetry, disabled, onCancel, onDelete, onClearFi
                 笔记
               </button>
             )}
+            {/* P19 (plan 2026-10-18): pending 行的「启动」不再被 running 挡死——
+                旧话术「队列忙碌，轮到它会自动开始」是谎称（崩溃残留行没有任何
+                东西推进它，用户原话④）。main 的 runAsync 有前置校验，重复入队
+                会被拒并原样提示；排队中的行点它会得到如实的「已在队列中」。 */}
             {row.state === 'pending' && (
-              <button
-                class="btn small"
-                onClick={() => onRetry(row.id)}
-                disabled={disabled}
-                title={disabled ? '队列忙碌，轮到它会自动开始' : '立即开始这个任务'}
-              >
+              <button class="btn small" onClick={() => onRetry(row.id)} title="立即开始这个任务">
                 启动
               </button>
             )}
@@ -416,7 +412,7 @@ function HistoryList({ history, onRetry, disabled, onCancel, onDelete, onClearFi
               </button>
             )}
             {row.state === 'failed' && (
-              <button class="btn small" onClick={() => onRetry(row.id)} disabled={disabled}>
+              <button class="btn small" onClick={() => onRetry(row.id)} title="重新运行这个任务">
                 重试
               </button>
             )}

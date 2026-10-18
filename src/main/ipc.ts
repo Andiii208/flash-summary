@@ -1380,7 +1380,11 @@ export function registerIpc(ctx: AppContext, ipc = ipcMain, options: IpcOptions 
         )
         .get(row.lesson_id, id) as { n: number }
       if (queuedSameLesson.n > 0) throw new Error('该课时已有任务在排队/运行中')
-      if (activeCount >= MAX_QUEUED_TASKS) throw new Error(`已有 ${MAX_QUEUED_TASKS} 个任务在排队/运行，等一个完成再排吧`)
+      // P20 (plan 2026-10-18): 拒绝话术的数字必须来自真实队列深度
+      // （queue.members().length），不是常量——renderer 的 countActive 数的是
+      // DB 行，两个口径只在这句话上对齐：main 说它亲眼看到的队列，renderer
+      // 原样展示（launch 的失败 toast 不改写 res.error）。
+      if (activeCount >= MAX_QUEUED_TASKS) throw new Error(`已有 ${activeCount} 个任务在排队/运行，等一个完成再排吧`)
       if (queue.members().includes(id)) throw new Error('该任务已在队列中')
       const controller = new AbortController()
       abortControllers.set(id, controller)

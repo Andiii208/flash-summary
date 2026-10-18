@@ -416,6 +416,55 @@ describe('ipc handlers over a real context', { timeout: 15000 }, () => {
 
   })
 
+  // 批2 (plan 2026-10-18, P20): renderer 的 countActive 数 DB 行、main 数
+  // queue.members()——两个口径只允许在「满座拒绝」这句话上对齐：main 说它亲眼
+  // 看到的队列深度，renderer 原样展示（use-tasks-domain 的 launch 不改写
+  // res.error）。写死常量的话，口径一漂这句话就是假的。
+  it('P20: tasks:runAsync 满座拒绝话术的数字 = 真实队列深度（queue.members().length）', async () => {
+    const ctx = makeCtx()
+    const handle = registerIpc(ctx, ipc as never, {
+      executorsOverride: () => ({
+        // Gate open until aborted: the first task holds the queue, the other
+        // two stay queued — members() is exactly 3 when the fourth asks.
+        fetching_course: (stageCtx) =>
+          new Promise((resolve, reject) => {
+            void resolve
+            stageCtx.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+          }),
+        downloading_video: () => ({ status: 'ok' }),
+        extracting_audio: () => ({ status: 'ok' }),
+        transcribing: () => ({ status: 'ok' }),
+        extracting_visuals: () => ({ status: 'ok' }),
+        summarizing: () => ({ status: 'ok' })
+      })
+    })
+    db.prepare("INSERT INTO courses (id, name, fetched_at) VALUES ('c1', '课程', '2026-10-18T00:00:00Z')").run()
+    // Four distinct lessons — the one-task-per-lesson invariant lets the first
+    // three all enqueue (1 running + 2 queued).
+    for (const n of [1, 2, 3, 4]) {
+      db.prepare("INSERT INTO lessons (id, course_id, title, fetched_at) VALUES (?, 'c1', ?, '2026-10-18T00:00:00Z')").run(`l${n}`, `第${n}讲`)
+    }
+    for (const n of [1, 2, 3]) {
+      const created = (await ipc.invoke('tasks:create', `l${n}`)) as { ok: boolean; value?: { id: string } }
+      const res = (await ipc.invoke('tasks:runAsync', created.value!.id)) as { ok: boolean }
+      expect(res.ok).toBe(true)
+    }
+    await waitFor(() => expect(handle.isTaskRunning()).toBe(true))
+    expect(ctx.taskRuntime.queue.members()).toHaveLength(3)
+
+    const fourth = (await ipc.invoke('tasks:create', 'l4')) as { ok: boolean; value?: { id: string } }
+    const rejected = (await ipc.invoke('tasks:runAsync', fourth.value!.id)) as { ok: boolean; error?: string }
+    expect(rejected.ok).toBe(false)
+    // 数字来自真实队列深度（表达式即断言语义：改回常量而深度变了就会红）。
+    expect(rejected.error).toBe(`已有 ${ctx.taskRuntime.queue.members().length} 个任务在排队/运行，等一个完成再排吧`)
+    expect(rejected.error).toContain('3 个任务')
+
+    // Drain before the shared afterEach closes the db (the gated executors
+    // only settle on abort).
+    handle.cancelRunning()
+    await waitFor(() => expect(handle.isTaskRunning()).toBe(false))
+  })
+
   it('school:harvestLessons upserts the harvested catalog (V1.3)', async () => {
     const ctx = makeCtx()
     registerIpc(ctx, ipc as never)
