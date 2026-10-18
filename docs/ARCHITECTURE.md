@@ -35,7 +35,7 @@
 - **Electron 44 + TypeScript strict**（electron-vite 构建，main/preload/renderer 三进程隔离）
 - **Preact**：renderer UI（happy-dom 组件测试）
 - **better-sqlite3**：本地资料库（课程/课时/任务/转写/PPT/关键帧/笔记/问答/设置）
-- **ffmpeg-static / ffprobe-static**：媒体处理（已打包进安装包）
+- **ffmpeg / ffprobe 静态二进制**：媒体处理（npm 包 ffmpeg-static/ffprobe-static 仅为 dev 依赖；安装包经 electron-builder `extraResources` 把两个 exe 落到 `<resources>/ffmpeg/`，运行时只认该布局——解析单一事实源是 `src/main/media/binaries.ts`）
 - **zod**：笔记 JSON schema 校验
 - **vitest**：测试；**electron-builder**：NSIS 安装包
 

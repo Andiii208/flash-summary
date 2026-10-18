@@ -6,13 +6,15 @@
  * Scope: every file under out/ on disk must exist inside the asar with an
  * identical sha256 (read straight from the archive via the header offsets —
  * @electron/asar 4.x extractFile mishandles '/'-separated paths on Windows),
- * and the asar's out/ tree must contain nothing extra.
+ * and the asar's out/ tree must contain nothing extra. 批1 (2026-10-18):
+ * additionally, the built bundle and the asar must contain no runtime
+ * require of the dev-only ffmpeg-static / ffprobe-static packages (P25).
  *
  * Usage: node scripts/verify-asar.mjs <path-to-app.asar> <build-out-dir> [prefix=out]
  */
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
-import { openSync, readSync, closeSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { openSync, readSync, closeSync, readFileSync, readdirSync, statSync, existsSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
 const require = createRequire(import.meta.url)
@@ -76,6 +78,31 @@ try {
   }
   for (const [p] of archiveFiles) {
     if (!diskSet.has(p.slice(prefix.length + 1))) problems.push(`EXTRA in asar: ${p}`)
+  }
+
+  // 批1 (plan 2026-10-18-ux-audit-remediation.md P25): bundle hygiene gate.
+  // v0.7.16 shipped `require("ffprobe-static")` inside out/main/index.cjs
+  // while build.files excluded the package from the asar — every packaged
+  // transcription died at the audio-extraction stage with MODULE_NOT_FOUND
+  // (user report: «音频提取失败: Cannot find module 'ffprobe-static'»), and
+  // none of lint/typecheck/test/smoke could see it. Both static packages are
+  // devDependencies; the runtime must resolve the extraResources binaries
+  // only (src/main/media/binaries.ts). String match is enough — the module
+  // specifier is a literal, and both quote styles are covered.
+  const staticRequireRe = /require\(\s*['"](?:ffmpeg-static|ffprobe-static)['"]\s*\)/g
+  const bundlePath = join(outDir, 'main', 'index.cjs')
+  if (!existsSync(bundlePath)) {
+    problems.push(`MISSING bundle: ${bundlePath} (bundle zero-require gate cannot run)`)
+  } else {
+    const hits = readFileSync(bundlePath, 'utf8').match(staticRequireRe)
+    if (hits != null) {
+      problems.push(`BUNDLE REQUIRES dev-only static package(s) in ${bundlePath}: ${[...new Set(hits)].join(', ')}`)
+    }
+  }
+  // latin1 keeps the scan byte-safe on the uncompressed asar; the pattern is ASCII.
+  const asarHits = readFileSync(asarPath, 'latin1').match(staticRequireRe)
+  if (asarHits != null) {
+    problems.push(`ASAR REQUIRES dev-only static package(s) in ${asarPath}: ${[...new Set(asarHits)].join(', ')}`)
   }
 
   if (problems.length > 0) {

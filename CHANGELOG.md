@@ -2,6 +2,20 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的精神，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+> 方案：docs/plans/2026-10-18-ux-audit-remediation.md **批1**（Andiii 试用 0.7.16 报障「音频提取失败: Cannot find module 'ffprobe-static'」——打包版每次转写必炸，high）。本批只修打包二进制解析，不动 IPC 桥面（smoke 不适用）。
+
+### 修复
+
+- **打包版转写 100% 炸在抽音阶段（P22-P24）**：根因是两套二进制解析机制并存——`ffmpeg.ts` 自带的 `requireBin()` 直接 `require('ffmpeg-static'/'ffprobe-static')`，而这两个包只是 devDependencies、又被 `build.files` 显式排除出 asar；`extractAudio` 探时长时又没透传 ffprobe 路径，回退 require 在打包后必然 MODULE_NOT_FOUND（ffmpeg 不炸只是因为所有调用点都注入了 `deps.ffmpeg`，唯一漏传的恰恰是 ffprobe 的内部探针）。修复：① 删掉 `requireBin`，`probeMedia/hasAudioStream/extractAudio/extractKeyframes(FromUrl)` 的可选路径参数默认值统一取 `binaries.ts` 的 `ffmpegPath()/ffprobePath()`（packaged-first 单一事实源，从调用形状上杜绝漏传）；② `extractAudio` 探时长显式透传 `ffprobePath()`；③ `binaries.ts` 去掉两处 npm require 回退，resources 二进制缺失时抛带期望路径（`<resources>/ffmpeg/<name>.exe`，extraResources 布局）的错误——不再把「打包缺失」伪装成「模块缺失」。dev 与测试环境仍解析 node_modules 里的同款二进制（按路径探测，零 require、零 electron import；打包运行时走不到该分支）。
+
+### 改进（门禁）
+
+- **bundle 零 require 闸门（P25）**：`scripts/verify-asar.mjs` 新增断言——出厂 `out/main/index.cjs` 与 `app.asar` 不得出现 `require("ffmpeg-static")/require("ffprobe-static")`（两种引号风格都覆盖；路径段拼接如 `join("node_modules","ffmpeg-static",…)` 不会误伤）。v0.7.16 带病出厂正因为四门禁看不到这条：测试跑在 dev 语义里，require 本来就能解析。
+- **packaged 布局单测（P25）**：新增 `tests/media-binaries.test.ts`（stub `process.resourcesPath` 造「有/无 ffmpeg、ffprobe.exe」两种布局，断言 resources 优先、缺失报清晰错误且不出现 Cannot find module、缓存重置缝生效、dev 布局路径探测）。测试 1635 → **1639**（文件 146 → **147**）。
+- **文档订正（P26）**：`binaries.ts` 旧注释称 `process.resourcesPath` 仅打包后存在——实测 dev 下同样存在（指向 electron dist resources，无 ffmpeg/ 子目录），已按事实改写；README/ARCHITECTURE 中「ffmpeg-static/ffprobe-static 已打包进安装包」的表述同步订正（进 asar 的是 out/，二进制走 extraResources）。
+
 ## [0.7.16] — 2026-10-10 · 自动更新下载 404 修复 + 发布流程加固
 
 > 方案：docs/plans/2026-10-10-updater-feed-fix-and-release-pipeline.md（Andiii 全面复审「之前强调的问题是否都准确解决 + 自动更新是否正常可用」→ 实锤 v0.7.13 起的更新链路「检查能过、下载必挂」，D1-D4 全按推荐）。

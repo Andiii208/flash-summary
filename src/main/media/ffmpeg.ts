@@ -3,12 +3,19 @@
  *
  * Pure orchestration over child_process.execFile — the ffmpeg/ffprobe paths
  * are injectable so tests run the real bundled binaries against tiny
- * generated sample media without any network.
+ * generated sample media without any network. 批1 (plan 2026-10-18,
+ * P22/P23): the optional-path defaults resolve through
+ * src/main/media/binaries.ts (packaged-first, single source of truth) —
+ * the old requireBin() helper required the dev-only ffmpeg-static /
+ * ffprobe-static npm packages directly, which is MODULE_NOT_FOUND inside
+ * the packaged app. From the call shape on, a forgotten injection can no
+ * longer bypass binaries.ts.
  */
 import { execFile } from 'child_process'
 import { statSync } from 'fs'
 import { join } from 'path'
 import { thumbPathFor, THUMB_SCALE_FILTER } from './grid'
+import { ffmpegPath, ffprobePath } from './binaries'
 
 export interface RunResult {
   stdout: string
@@ -99,12 +106,12 @@ export interface AudioExtractionResult {
 export async function extractAudio(
   videoPath: string,
   outDir: string,
-  ffmpeg?: string,
+  ffmpeg: string = ffmpegPath(),
   basename = 'teacher-audio',
   signal?: AbortSignal
 ): Promise<AudioExtractionResult> {
   const audioPath = join(outDir, `${basename}.wav`)
-  await run(ffmpeg ?? requireBin('ffmpeg'), [
+  await run(ffmpeg, [
     '-y',
     '-i', videoPath,
     '-vn',
@@ -119,7 +126,11 @@ export async function extractAudio(
     timeoutMs: 30 * 60 * 1000,
     stallGuard: { file: audioPath, stallMs: 60_000 }
   })
-  const duration = await probeDuration(audioPath)
+  // 批1 (P22): the duration probe MUST get the ffprobe path too — the old
+  // bare probeDuration(audioPath) fell back to require('ffprobe-static'),
+  // which does not exist in the packaged app (v0.7.16 field bug: every
+  // transcription died right here with MODULE_NOT_FOUND).
+  const duration = await probeDuration(audioPath, ffprobePath())
   return { audioPath, durationSeconds: duration }
 }
 
@@ -143,7 +154,7 @@ export async function extractKeyframes(
   videoPath: string,
   outDir: string,
   everySeconds: number,
-  ffmpeg?: string,
+  ffmpeg: string = ffmpegPath(),
   signal?: AbortSignal
 ): Promise<KeyframeResult[]> {
   const { mkdirSync, readdirSync } = await import('fs')
@@ -151,7 +162,7 @@ export async function extractKeyframes(
   const pattern = join(outDir, 'frame-%04d.jpg')
   // thumbPathFor 单一事实源：命名 = thumbPathFor('frame-%04d.jpg') 的逐帧展开。
   const thumbPattern = thumbPathFor(pattern)
-  await run(ffmpeg ?? requireBin('ffmpeg'), [
+  await run(ffmpeg, [
     '-y',
     '-i', videoPath,
     '-filter_complex',
@@ -206,14 +217,14 @@ export async function extractKeyframesFromUrl(
   url: string,
   outDir: string,
   everySeconds: number,
-  ffmpeg?: string,
+  ffmpeg: string = ffmpegPath(),
   signal?: AbortSignal
 ): Promise<KeyframeResult[]> {
   const { mkdirSync, readdirSync } = await import('fs')
   mkdirSync(outDir, { recursive: true })
   const pattern = join(outDir, 'frame-%04d.jpg')
   const thumbPattern = thumbPathFor(pattern)
-  await run(ffmpeg ?? requireBin('ffmpeg'), keyframesFromUrlArgs(url, pattern, thumbPattern, everySeconds), {
+  await run(ffmpeg, keyframesFromUrlArgs(url, pattern, thumbPattern, everySeconds), {
     signal,
     timeoutMs: 30 * 60 * 1000
   })
@@ -237,8 +248,8 @@ export interface MediaInfo {
 }
 
 /** ffprobe JSON inspection of a media file. */
-export async function probeMedia(file: string, ffprobe?: string): Promise<MediaInfo> {
-  const { stdout } = await run(ffprobe ?? requireBin('ffprobe'), [
+export async function probeMedia(file: string, ffprobe: string = ffprobePath()): Promise<MediaInfo> {
+  const { stdout } = await run(ffprobe, [
     '-v', 'error',
     '-print_format', 'json',
     '-show_format',
@@ -258,14 +269,14 @@ export async function probeMedia(file: string, ffprobe?: string): Promise<MediaI
   }
 }
 
-async function probeDuration(file: string): Promise<number> {
-  const info = await probeMedia(file)
+async function probeDuration(file: string, ffprobe: string): Promise<number> {
+  const info = await probeMedia(file, ffprobe)
   return info.durationSeconds
 }
 
 /** True when the file contains at least one audio stream (ffprobe). */
-export async function hasAudioStream(file: string, ffprobe?: string): Promise<boolean> {
-  const { stdout } = await run(ffprobe ?? requireBin('ffprobe'), [
+export async function hasAudioStream(file: string, ffprobe: string = ffprobePath()): Promise<boolean> {
+  const { stdout } = await run(ffprobe, [
     '-v', 'error',
     '-select_streams', 'a',
     '-show_entries', 'stream=index',
@@ -289,14 +300,6 @@ export async function pickAudioSource(
   if (await hasAudioStream(teacherPath, ffprobe)) return teacherPath
   if (await hasAudioStream(screenPath, ffprobe)) return screenPath
   throw new Error('教师流与屏幕流均不含音频轨，无法提取音频')
-}
-
-/** Lazy resolution of bundled binaries (avoids import-time coupling). */
-function requireBin(which: 'ffmpeg' | 'ffprobe'): string {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  if (which === 'ffmpeg') return require('ffmpeg-static') as string
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  return (require('ffprobe-static') as { path: string }).path
 }
 
 /** File size helper used by lifecycle assertions (temporary files must vanish). */
