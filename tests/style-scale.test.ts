@@ -343,7 +343,6 @@ describe('荧光笔底色（P29 + 批6 H5）', () => {
  * 更新 allowlist：`node scripts/style-padding-baseline.mjs`（打印当前清单）。
  */
 const KNOWN_PADDING_VIOLATIONS: Record<string, string> = {
-  '0 2px': '存量：侧栏头/树元信息（.sidebar-head/.tree-meta）',
   '0 4px': '存量：AI 标签（.ai-tag）',
   '0 6px': '存量：缩略图原图钮（.thumb-origin）',
   '0 9px 7px 27px': '存量：课程副标题（.course-sub）',
@@ -385,7 +384,7 @@ const KNOWN_PADDING_VIOLATIONS: Record<string, string> = {
   '8px 10px': '存量：全部课程头/反馈输入（.all-courses-head/.feedback-text）',
   '8px 11px': '存量：任务错误（.task-error）——追问输入 .qa-input 批3 已归 var(--space-2) var(--space-3)',
   '8px 12px': '存量：搜索框/设置加载错误（.search-input/.settings-load-error）',
-  '8px': '存量：折叠侧栏等 5 处（.sidebar.collapsed 等）',
+  '8px': '存量：rerun-hint/时间戳/导图画布等 3 处（.rerun-hint/.note-section p.ts/.mindmap-scroll）——折叠侧栏两处批4 已归 var(--space-2)',
   '9px 18px 9px 14px': '存量：toast（.toast）'
 }
 
@@ -638,6 +637,65 @@ describe('批3 侧栏宽度单一事实源（plan 2026-10-18 P1/P3）', () => {
     expect(resizer).toContain('cursor: col-resize')
     // 命中区 4px、骑在 .sidebar 的 border-right 上（左右各 2px）。
     expect(resizer).toContain('width: 4px')
+  })
+})
+
+/**
+ * 批4 (plan 2026-10-18-ux-audit-remediation, P2/P4)：侧栏密度与课名可见性。
+ * 钉住三类不变量——① 三键 hover 显现必须纯 CSS（DOM 不动，见 ui-conventions
+ * 的 3 键钉子）；② 紧凑行度量全部走既有 token；③ 头部区压缩不回潮。
+ */
+describe('批4 侧栏密度与课名可见性（P2/P4）', () => {
+  it('课程三键 hover 显现：收起态不占布局（width:0 + min-width:0），且侧栏与全屏同款', () => {
+    // 侧栏 .course-row-head 与全屏 .course-card-head 必须同一组选择器（SKILL §5）。
+    const hidden = bodyOf('.course-row-head .pin-btn, .course-card-head .pin-btn')
+    expect(hidden).toContain('opacity: 0')
+    expect(hidden).toContain('width: 0')
+    // min-width:0 + padding:0 是两个都要命的补丁——flex 项 min-width:auto 按
+    // 内容（svg）撑出下限；UA 默认 button padding（1px 6px）在 border-box 下
+    // 把 width:0 顶成 12px。少任何一个，收起态都还能实测占到 12px。
+    expect(hidden).toContain('min-width: 0')
+    expect(hidden).toContain('padding: 0')
+    expect(hidden).toContain('overflow: hidden')
+    expect(hidden).toContain('transition')
+    const shown = bodyOf('.course-row-head:hover .pin-btn, .course-row-head:focus-within .pin-btn, .course-card-head:hover .pin-btn, .course-card-head:focus-within .pin-btn')
+    expect(shown).toContain('opacity: 1')
+    expect(shown).toContain('width: var(--pin-btn-size)')
+    // 负向红线一：不许用 display:none / visibility:hidden 把按键收没——那会把它
+    // 们踢出 tab 序与可访问性树，键盘用户永远到不了星标/导图/删除。
+    expect(hidden).not.toContain('display: none')
+    expect(hidden).not.toContain('visibility')
+    expect(stripped).not.toMatch(/\.pin-btn[^{}]*\{[^}]*display:\s*none/)
+    // 负向红线二：:focus-within 兜底必须在（width:0 元素仍可聚焦，聚焦即展开），
+    // 且侧栏与全屏两侧都有（选择器在规则头里，bodyOf 只取声明体，故查原文）。
+    expect(stripped).toContain('.course-row-head:hover .pin-btn, .course-row-head:focus-within .pin-btn')
+    expect(stripped).toContain('.course-card-head:hover .pin-btn, .course-card-head:focus-within .pin-btn')
+    // 尺寸单一来源：宿主容器定义 --pin-btn-size（侧栏 26 / 全屏卡 24），基类与
+    // 展开态都引它——不再有第二处写死按键宽高的规则。
+    expect(bodyOf('.course-row-head')).toContain('--pin-btn-size: 26px')
+    expect(bodyOf('.course-card-head')).toContain('--pin-btn-size: 24px')
+    expect(bodyOf('.pin-btn')).toContain('width: var(--pin-btn-size, 26px)')
+  })
+
+  it('紧凑行变体：行距/内边距走 token，不新增刻度值', () => {
+    expect(bodyOf('.course-tree.compact')).toContain('gap: var(--space-1)')
+    const pad = bodyOf('.course-tree.compact .item.course-item')
+    expect(pad.trim()).toMatch(/^padding: var\(--space-hair\) 0 var\(--space-1\) var\(--space-2\);?$/)
+  })
+
+  it('紧凑行 lesson 徽标收 dot——复用 .badge-dot 单一定义（SKILL §2），ok 走 success', () => {
+    expect(bodyOf('.course-tree.compact .lesson-row .badge-dot')).toContain('flex-shrink: 0')
+    expect(bodyOf('.course-tree.compact .lesson-row .badge-dot.ok')).toContain('background: var(--success)')
+  })
+
+  it('头部区压缩：tree-meta 单行 ellipsis（全文进 title），组头 h3 margin 清零', () => {
+    const meta = bodyOf('.tree-meta')
+    expect(meta).toContain('white-space: nowrap')
+    expect(meta).toContain('text-overflow: ellipsis')
+    expect(meta).toContain('overflow: hidden')
+    expect(bodyOf('.study-panel-head h3, .study-group-head')).toContain('margin: 0')
+    // 侧栏段距收档（仍是 token，不是裸值）。
+    expect(bodyOf('.sidebar')).toContain('gap: var(--space-2)')
   })
 })
 

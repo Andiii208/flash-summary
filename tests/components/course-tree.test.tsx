@@ -160,6 +160,68 @@ describe('CourseTree', () => {
   })
 })
 
+// 批4 (plan 2026-10-18-ux-audit-remediation, P4)：紧凑行变体——「我的学习」组内
+// 专用，与「全部课程」的默认行区分密度（副行让位 / 字徽不渲染 / 徽标收 dot）。
+describe('CourseTree 批4 P4: 紧凑行变体', () => {
+  const RICH: CourseTreeInfo[] = [
+    {
+      id: 'c1',
+      name: '电子电路及系统I课程设计',
+      term: '2026-2027',
+      teacher: '王辰星',
+      courTimes: '周一 第3-4节',
+      classroom: '中山-312',
+      lessons: [
+        { id: 'l1', title: '第1讲 绪论', hasNote: true },
+        { id: 'l2', title: '第2讲 线性表', hasNote: false }
+      ]
+    }
+  ]
+
+  it('收起态不渲染副行与字徽（名全显优先），展开态副行回来', () => {
+    const collapsed = mount(
+      <CourseTree tree={RICH} compact selectedLesson="" searching={false} expanded={new Set()} onToggle={() => undefined} onSelect={() => undefined} onHarvestLessons={() => undefined} {...mineDefaults()} />
+    )
+    expect(collapsed.querySelector('.course-sub')).toBeNull()
+    expect(collapsed.querySelector('.course-mono')).toBeNull()
+    const expanded = mount(
+      <CourseTree tree={RICH} compact selectedLesson="" searching={false} expanded={new Set(['c1'])} onToggle={() => undefined} onSelect={() => undefined} onHarvestLessons={() => undefined} {...mineDefaults()} />
+    )
+    expect(expanded.querySelector('.course-sub')?.textContent).toBe('王辰星 · 周一 第3-4节 · 中山-312 · 2026-2027')
+    // 字徽的让位是永久的（它与左侧学科色条、课名首字重复）——展开也不回来。
+    expect(expanded.querySelector('.course-mono')).toBeNull()
+  })
+
+  it('默认行保持副行常显 + 字徽渲染（两档密度由此区分）', () => {
+    const host = mount(
+      <CourseTree tree={RICH} selectedLesson="" searching={false} expanded={new Set()} onToggle={() => undefined} onSelect={() => undefined} onHarvestLessons={() => undefined} {...mineDefaults()} />
+    )
+    expect(host.querySelector('.course-sub')?.textContent).toBe('王辰星 · 周一 第3-4节 · 中山-312 · 2026-2027')
+    expect(host.querySelector('.course-mono')?.textContent).toBe('电')
+  })
+
+  it('紧凑行 lesson 徽标收 dot（.badge-dot 单一定义），颜色语义与全文进 title', () => {
+    const host = mount(
+      <CourseTree tree={RICH} compact selectedLesson="" searching={false} expanded={new Set(['c1'])} onToggle={() => undefined} onSelect={() => undefined} onHarvestLessons={() => undefined} {...mineDefaults()} />
+    )
+    const dots = [...host.querySelectorAll('.lesson-row .badge-dot')]
+    expect(dots).toHaveLength(2)
+    expect(dots[0]!.classList.contains('ok')).toBe(true)
+    expect(dots[0]!.getAttribute('title')).toBe('已处理')
+    expect(dots[0]!.textContent).toBe('')
+    expect(dots[1]!.classList.contains('ok')).toBe(false)
+    expect(dots[1]!.getAttribute('title')).toBe('未处理')
+    // 默认行仍是文字药丸。
+    const plain = mount(
+      <CourseTree tree={RICH} selectedLesson="" searching={false} expanded={new Set(['c1'])} onToggle={() => undefined} onSelect={() => undefined} onHarvestLessons={() => undefined} {...mineDefaults()} />
+    )
+    const badges = [...plain.querySelectorAll('.lesson-row .badge')]
+    expect(badges[0]!.textContent).toContain('已处理')
+    expect(badges[1]!.textContent).toContain('未处理')
+    expect(plain.querySelector('.lesson-row .badge-dot')).toBeNull()
+  })
+})
+
 // 批6 (H21, plan 2026-09-28): 收藏星标连点发两次 school.setMine。现在按钮在
 // onToggleMine 返回的 Promise 落定前禁用 + hook 侧 in-flight 守卫。
 describe('CourseTree 批6 H21: 收藏星标的在途态', () => {

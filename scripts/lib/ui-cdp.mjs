@@ -289,7 +289,7 @@ export async function selectNotedLesson(cdp, { preferCover = false } = {}) {
     await sleep(250)
     clicked =
       (await cdp.eval(`(() => {
-        const noted = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok')
+        const noted = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok, .sidebar .lesson-row:not(.empty) .badge-dot.ok')
         if (noted != null) { noted.closest('.lesson-row').click(); return true }
         return false
       })()`)) === true

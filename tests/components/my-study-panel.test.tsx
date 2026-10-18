@@ -97,4 +97,20 @@ describe('MyStudyPanel (M2 批 A: 我的学习聚合区)', () => {
     })
     expect(head.getAttribute('aria-expanded')).toBe('true')
   })
+
+  // 批4 (plan 2026-10-18-ux-audit-remediation, P4)：三组共用紧凑行 CourseTree
+  // ——与侧栏「全部课程」的默认行区分密度（副行收起时让位、字徽不渲染）。
+  it('批4 (P4): 组内一律紧凑行——收起时副行让位、字徽不渲染', () => {
+    const withSub: CourseTreeInfo[] = [
+      { id: 'c1', name: '电子电路及系统I课程设计', teacher: '王辰星', term: '2026-2027', hasExtracted: true, noteCount: 1, lessons: [{ id: 'l1', title: '第五讲', hasNote: true }] }
+    ]
+    const collapsed = mount(<MyStudyPanel {...baseProps({ extracted: withSub })} />)
+    expect(collapsed.querySelector('.course-tree')?.classList.contains('compact')).toBe(true)
+    expect(collapsed.querySelector('.course-sub')).toBeNull()
+    expect(collapsed.querySelector('.course-mono')).toBeNull()
+    // 展开后副行回来（让位只发生在收起态）。
+    const expanded = mount(<MyStudyPanel {...baseProps({ extracted: withSub, expanded: new Set(['c1']) })} />)
+    expect(expanded.querySelector('.course-sub')?.textContent).toContain('王辰星')
+    expect(expanded.querySelector('.course-mono')).toBeNull()
+  })
 })

@@ -544,9 +544,11 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  /* 批4 (P4): 段距 12→8——侧栏竖直段最多 7 个（头/搜索/学期/meta/学习面板/
+     全部课程/手动添加），每段省 4px，头部区合计收回 ~20px 给课程行。 */
+  gap: var(--space-2);
 }
-.sidebar-head { display: flex; align-items: center; gap: var(--space-2); padding: 0 2px; }
+.sidebar-head { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-hair); }
 .sidebar-head-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 /* 健康巡查 2026-09-12 批8 (遗留清单⑫): collapse toggle + collapsed rail —
    a narrow window no longer donates 304px permanently.
@@ -568,7 +570,7 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
   cursor: pointer;
 }
 .sidebar-collapse:hover { background: var(--surface-2); color: var(--text); }
-.sidebar.collapsed { width: var(--sidebar-width-collapsed); padding-left: 8px; padding-right: 8px; align-items: center; gap: 0; scrollbar-gutter: auto; }
+.sidebar.collapsed { width: var(--sidebar-width-collapsed); padding-left: var(--space-2); padding-right: var(--space-2); align-items: center; gap: 0; scrollbar-gutter: auto; }
 /* 批3 (plan 2026-10-18-ux-audit-remediation, P1/P3/P5)：拖拽分隔条——4px 命中区
    absolute 贴在 .sidebar 右缘（left = 侧栏宽 − 2px，骑在 border-right 上），
    **不占布局**：内容盒宽一像素不变，--content-max-wide 的「1600−侧栏−48」
@@ -605,9 +607,16 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
 }
 .tree-meta {
   margin: 0;
-  padding: 0 2px;
+  padding: 0 var(--space-hair);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  /* 批4 (P4): 头部区压缩——这行 meta（「本地已收录 N 门 · 本次刷新 M 门（学期）
+     · 平台列表约 P 门（搜索只查本地已收录的课）」）登录态实测 wrap 成 3-4 行
+     ≈60px+，是头部区最高的元素。改单行 ellipsis，全文进 title（App.tsx 同处
+     挂 title）——三个数字一个不少，只是默认只看开头。 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 批3 (plan 2026-10-07): 刷新学期选择行——与 .tree-meta 同一行位的上一行。
    度量镜像 .course-browser-select 的 token 配方（同一视觉角色的第二处落点，
@@ -616,7 +625,7 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0 2px;
+  padding: 0 var(--space-hair);
 }
 .tree-term-label {
   font-size: var(--font-size-xs);
@@ -649,6 +658,10 @@ button.session-badge:disabled { opacity: 0.6; cursor: default; }
 }
 .study-group { display: flex; flex-direction: column; gap: var(--space-1); }
 .study-group-head { display: flex; align-items: center; gap: var(--space-icon); padding: 0 var(--space-hair); }
+/* 批4 (P4): 组头 h3 的浏览器默认 margin（1em×2 ≈ 25px/处）清零——全仓标题都
+   显式 margin:0（.sidebar-head h2 / .course-browser-head h2 / .dialog-title），
+   这两处 h3 漏了，每个组头白占 25px。密度整改先割这里。 */
+.study-panel-head h3, .study-group-head { margin: 0; }
 .study-hint { margin: 0; padding: 0 var(--space-hair); font-size: var(--font-size-xs); line-height: var(--leading-relaxed); color: var(--text-muted); }
 /* 批4 (plan 2026-09-20, P9/D5): 「我的学习」标题行——入口键由调用方从
    headerAction 传进来（侧栏给的是全屏展开图标键）。 */
@@ -970,13 +983,16 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
   align-items: center;
   gap: var(--space-hair);
   min-width: 0;
+  /* 批4 (P4): 三键尺寸的宿主侧单一来源——hover 显现的收起（width:0）/展开
+     （width: var(--pin-btn-size)）都引它；侧栏行 26、全屏卡 24 由宿主给。 */
+  --pin-btn-size: 26px;
 }
 .course-row-head .course-head { flex: 1 1 0; width: auto; min-width: 0; }
 .pin-btn {
   flex-shrink: 0;
   align-self: center;
-  width: 26px;
-  height: 26px;
+  width: var(--pin-btn-size, 26px);
+  height: var(--pin-btn-size, 26px);
   display: grid;
   place-items: center;
   border: none;
@@ -990,6 +1006,32 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
 .pin-btn:hover { background: var(--surface-2); color: var(--warning); }
 .pin-btn.pinned { color: var(--warning); background: var(--warning-soft); }
 .pin-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 批4 (plan 2026-10-18-ux-audit-remediation, P2/P4): 课程行三键 hover 显现——
+   **纯 CSS、DOM 一像素不动**：tests/components/ui-conventions.test.tsx:64-69 钉死
+   `.course-row-head .pin-btn` 数量 3 与 aria-label 顺序（条件渲染会让 happy-dom
+   初渲染只剩 0 个按钮直接红），SKILL §5 要求侧栏与全屏浏览页一致，故
+   .course-row-head（侧栏/我的学习）与 .course-card-head（全屏浏览器）同款。
+   收起态 width:0 + overflow:hidden——不占布局，课名拿回这 52/78px（P2「名字
+   被固定构件挤没」的直接解药：实测默认 304px 下 12 字符课名的名字盒从 97px
+   回到 158px，紧凑行回到 158-180px）。
+   为什么不用 visibility:hidden：它会把按钮踢出 tab 序与可访问性树，键盘用户
+   将永远到不了星标/导图/删除。opacity + width 过渡 + :focus-within 兜底——
+   width:0 的元素仍可聚焦，聚焦即展开（焦点环随宽度过渡显形）。 */
+.course-row-head .pin-btn, .course-card-head .pin-btn {
+  opacity: 0;
+  width: 0;
+  /* min-width:0 + padding:0 是两个都要命的补丁：flex 项 min-width:auto 会按
+     内容（svg）撑出下限；UA 默认 button padding（1px 6px）在 border-box 下
+     会把 width:0 顶成 12px。两样不清零，收起态实测各占 12px，课名拿不回空间。 */
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  transition: opacity var(--speed), width var(--speed);
+}
+.course-row-head:hover .pin-btn, .course-row-head:focus-within .pin-btn, .course-card-head:hover .pin-btn, .course-card-head:focus-within .pin-btn {
+  opacity: 1;
+  width: var(--pin-btn-size);
+}
 .course-sub {
   padding: 0 9px 7px 27px;
   color: var(--text-muted);
@@ -1004,6 +1046,17 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
   color: var(--accent-2);
   background: var(--accent-soft);
 }
+/* 批4 (P4): 紧凑行变体——「我的学习」组内（MyStudyPanel → CourseTree compact）
+   与「全部课程」的默认行区分密度：副行只在展开时出现（组件侧条件渲染）、字徽
+   让位（组件侧不渲染——它与左侧学科色条和课名首字重复）、行距与行内边距各收
+   一档。度量全部走既有 token，不新增刻度值（style-scale 钉子钉住）。 */
+.course-tree.compact { gap: var(--space-1); }
+.course-tree.compact .item.course-item { padding: var(--space-hair) 0 var(--space-1) var(--space-2); }
+/* lesson 徽标收 dot（P4）：紧凑行里「已处理✓/未处理」药丸换成状态圆点，课时
+   标题拿回 ~40px。圆点复用 .badge-dot 的单一定义（SKILL §2：同一视觉角色只
+   允许一处定义），这里只补紧凑行内的 ok 色——与 .badge.ok 的 success 同档。 */
+.course-tree.compact .lesson-row .badge-dot { flex-shrink: 0; }
+.course-tree.compact .lesson-row .badge-dot.ok { background: var(--success); }
 
 /* M1-2: history filter chips + tools row */
 .history-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); /* 批1: 双列网格里的控制条跨整行（它是筛选条不是任务卡）。 */ grid-column: 1 / -1; }
@@ -1081,7 +1134,7 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
 .course-card {
   border: 1px solid var(--border); border-left: 2px solid var(--course-ink, var(--border-strong)); background: var(--surface); display: flex; flex-direction: column; gap: var(--space-1); min-width: 0;
 }
-.course-card-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.course-card-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; --pin-btn-size: 24px; }
 .course-card-name { flex: 1; min-width: 0; font-size: var(--font-size-sm); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .course-card-sub { color: var(--text-muted); font-size: var(--font-size-xs); padding-left: 27px; }
 /* 批5: filter bar + interactive cards */
@@ -1094,7 +1147,6 @@ span.lesson-chip-btn.passive:hover { border-color: var(--border); background: tr
   flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2);
   border: none; background: transparent; padding: 0; cursor: pointer; text-align: left; font-family: inherit;
 }
-.course-card-head .pin-btn { width: 24px; height: 24px; }
 .course-card-teacher {
   border: none; background: none; padding: 0; cursor: pointer; font-family: inherit;
   font-size: var(--font-size-xs); color: var(--text-muted);

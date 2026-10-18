@@ -16,6 +16,12 @@
  *   --dialog       第三方许可弹层在 960×600 下的钳制与滚动（T36 取证）。
  *   --provider     绑定能力复选框组的布局（T30 取证）。
  *   --mindmap      导图：首屏适应窗口、放大后适应、窄窗适应三态（T15 取证）。
+ *   --density      批4 (plan 2026-10-18-ux-audit-remediation, P2/P4)：侧栏
+ *                  密度——「一屏可见课程数」改前/改后两个数字的取数机位
+ *                  （判据：基线 ×1.5 以上、>12 字符课名默认宽度不截断）。
+ *                  量两态：默认态（我的学习在上 / 全部课程折叠）与展开
+ *                  「全部课程」后的主目录态；行高、课名截断、动作键占宽
+ *                  一并入档。只读（隔离副本），不改既有任何行为。
  *   --drag-sidebar=N  批3 (plan 2026-10-18 P1/P3)：先用**真实鼠标事件**
  *                  （Input.dispatchMouseEvent，合成 pointer 事件，走与用户一致的
  *                  拖拽路径）把侧栏拖到 N px，再走后续全部测量——验「拖宽后内容轴
@@ -509,7 +515,7 @@ async function selectNotedLesson(cdp, { preferCover = false } = {}) {
     })()`)
     if (step === 'exhausted') break
     await sleep(250)
-    clicked = (await cdp.eval(`(() => { const n = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok'); if (n != null) { n.closest('.lesson-row').click(); return true } return false })()`)) === true
+    clicked = (await cdp.eval(`(() => { const n = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok, .sidebar .lesson-row:not(.empty) .badge-dot.ok'); if (n != null) { n.closest('.lesson-row').click(); return true } return false })()`)) === true
     if (!clicked) {
       await cdp.eval(`window.__probeHeadIdx = (window.__probeHeadIdx ?? 0) + 1`)
       await sleep(150)
@@ -819,6 +825,78 @@ async function probeMindmap(cdp, out) {
   await cdp.shot(join(ROOT, '.ui-shots', 'mindmap', 'fitted.png'))
 }
 
+/**
+ * 批4 (plan 2026-10-18-ux-audit-remediation, P2/P4)：侧栏密度取数。
+ * 「一屏可见课程数」= 侧栏可视区内 intersecting 的 .course-item 行数
+ * （侧栏滚到顶部时量）。判据：基线 ×1.5 以上、>12 字符课名默认宽度不截断。
+ * 行高 / 课名截断（scrollWidth vs clientWidth）/ 动作键占宽一并入档，
+ * 改前改后同一把尺。只读：全程隔离副本库，不碰真实 Library。
+ */
+const DENSITY_MEASURE = `(() => {
+  const sidebar = document.querySelector('aside.sidebar')
+  if (sidebar == null) return { found: false }
+  const sr = sidebar.getBoundingClientRect()
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.bottom > sr.top + 1 && r.top < sr.bottom - 1 }
+  const rows = [...sidebar.querySelectorAll('.course-item')]
+  const head = sidebar.querySelector('.course-row-head')
+  const keys = head == null ? [] : [...head.querySelectorAll('.pin-btn')]
+  const names = [...sidebar.querySelectorAll('.course-name')].filter(visible)
+  const truncated = (e) => e.scrollWidth > e.clientWidth + 1
+  return {
+    found: true,
+    viewport: { w: innerWidth, h: innerHeight },
+    sidebar: { w: Math.round(sr.width), h: Math.round(sr.height), scrollTop: Math.round(sidebar.scrollTop), scrollH: sidebar.scrollHeight, clientH: sidebar.clientHeight },
+    headerBlocks: ['.sidebar-head', '.search-input', '.tree-term-row', '.tree-meta', '.study-panel', '.all-courses-row', '.tree-tools', '.manual-fallback'].map((s) => { const e = sidebar.querySelector(s); return e == null ? null : [s, Math.round(e.getBoundingClientRect().height)] }).filter((x) => x != null),
+    courseRows: rows.length,
+    visibleCourseRows: rows.filter(visible).length,
+    firstRowH: rows.length > 0 ? Math.round(rows[0].getBoundingClientRect().height) : null,
+    rowHeights: rows.slice(0, 8).map((e) => Math.round(e.getBoundingClientRect().height)),
+    studyPanelParts: (() => {
+      const panel = sidebar.querySelector('.study-panel')
+      if (panel == null) return null
+      return [...panel.children].map((c) => [c.className.split(' ')[0], Math.round(c.getBoundingClientRect().height)])
+    })(),
+    actionKeys: { count: keys.length, totalW: keys.reduce((a, b) => a + Math.round(b.getBoundingClientRect().width), 0) },
+    headAnatomy: (() => {
+      if (head == null) return null
+      return {
+        w: Math.round(head.getBoundingClientRect().width),
+        children: [...head.children].map((c) => [c.className.split(' ')[0], Math.round(c.getBoundingClientRect().width)])
+      }
+    })(),
+    visibleNames: names.slice(0, 12).map((e) => ({ len: e.textContent.length, w: Math.round(e.getBoundingClientRect().width), scrollW: e.scrollWidth, clientW: e.clientWidth, truncated: truncated(e) })),
+    truncatedNames: names.filter(truncated).length,
+    longNamesVisible: names.filter((e) => e.textContent.length > 12).length,
+    longNamesTruncated: names.filter((e) => e.textContent.length > 12 && truncated(e)).length,
+    // 批4 验收边界：≤12 字符课名默认 304px 应不截断（>12 字符里本库可见的全是
+    // B 站视频长标题，26-48 字符需 331-583px，304px 下物理不可能全显）。
+    le12Visible: names.filter((e) => e.textContent.length <= 12).length,
+    le12Truncated: names.filter((e) => e.textContent.length <= 12 && truncated(e)).length
+  }
+})()`
+
+async function probeSidebarDensity(cdp, out) {
+  await waitFor('sidebar course rows', async () => {
+    try {
+      return { ok: (await cdp.eval(`document.querySelectorAll('aside.sidebar .course-head').length > 0`)) === true }
+    } catch {
+      return { ok: false }
+    }
+  }, 20000)
+  const toTop = `(() => { const s = document.querySelector('aside.sidebar'); if (s != null) s.scrollTop = 0; return true })()`
+  await cdp.eval(toTop)
+  await sleep(500)
+  out.sidebarDensityDefault = await cdp.json(DENSITY_MEASURE)
+  // 展开「全部课程」再量一次（默认折叠；主目录才是课名截断与一屏行数的主战场）。
+  const opened = await cdp.eval(`(() => { const b = document.querySelector('[data-testid="all-courses-toggle"]'); if (b == null) return false; if (b.getAttribute('aria-expanded') !== 'true') b.click(); return true })()`)
+  if (opened === true) {
+    await sleep(700)
+    await cdp.eval(toTop)
+    await sleep(300)
+    out.sidebarDensityAll = await cdp.json(DENSITY_MEASURE)
+  }
+}
+
 /** 窄窗（Emulation 覆盖视口）下的笔记页、任务页与笔记库。 */
 async function probeNarrow(cdp, out) {
   await cdp.setViewport(NARROW, 600)
@@ -987,6 +1065,13 @@ function summarize(out) {
       ? `侧栏拖宽 ${d.current}→${d.requested}：aside 实宽 ${d.asideW} · --sidebar-width ${d.cssVar} · 快照 sidebarWidth ${d.persisted}（三者一致 ${d.asideW === d.requested && d.cssVar === `${d.requested}px` && d.persisted === d.requested ? '✓' : '✗'}）`
       : `侧栏拖宽未执行：${d.reason ?? '未知'}`)
   }
+  // 批4 (P2/P4)：侧栏密度——一屏可见课程行数（默认态 / 全部课程态）、行高、
+  // 动作键占宽、>12 字符课名截断数。提交信息里的「修前 X → 修后 Y」取这里。
+  for (const [key, label] of [['sidebarDensityDefault', '默认态'], ['sidebarDensityAll', '全部课程态']]) {
+    const d = out[key]
+    if (d?.found !== true) continue
+    lines.push(`侧栏密度（${label}）：一屏可见课程行 ${d.visibleCourseRows} · 首行高 ${one(d.firstRowH)} · 动作键占宽 ${one(d.actionKeys.totalW)}（${one(d.actionKeys.count)} 键） · 课名截断 ${d.truncatedNames} 条 · ≤12 字符课名可见 ${d.le12Visible} 条其中截断 ${d.le12Truncated} 条 · >12 字符课名可见 ${d.longNamesVisible} 条其中截断 ${d.longNamesTruncated} 条 · 侧栏 ${d.sidebar.w}×${d.sidebar.h}（可滚 ${d.sidebar.scrollH - d.sidebar.clientH}）`)
+  }
   return lines
 }
 
@@ -1023,7 +1108,11 @@ async function main() {
     // 批3 (P1/P3)：拖宽侧栏后再走全部测量（内容轴 / 追问坞 / zoom 档都是拖宽后的几何）。
     const dragTarget = argOf('--drag-sidebar=')
     if (dragTarget != null) out.sidebarDrag = await dragSidebarTo(cdp, Number(dragTarget))
-    if (has('--empty')) {
+    if (has('--density')) {
+      // 批4 (P2/P4)：侧栏密度机位——干净启动态上量「一屏可见课程数」，
+      // 必须先于任何导航/展开类探针（它们会改侧栏状态）。
+      await probeSidebarDensity(cdp, out)
+    } else if (has('--empty')) {
       await probeFirstRun(cdp, out)
     } else {
       await probeMainPages(cdp, out)

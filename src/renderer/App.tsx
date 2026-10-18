@@ -554,7 +554,9 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
               catalog). The refresh page progress also lives here (D2). */}
           {(() => {
             const metaLine = sidebarMetaLine(state.refreshBusy, state.refreshProgress, state.refreshMeta, state.tree.length)
-            return metaLine != null ? <p class="tree-meta" data-testid="tree-meta">{metaLine}</p> : null
+            // 批4 (P4): title 挂全文——.tree-meta 改单行 ellipsis 后，平台约数与
+            // 「搜索只查本地已收录的课」的scope 说明默认只露开头，悬停看全。
+            return metaLine != null ? <p class="tree-meta" data-testid="tree-meta" title={metaLine}>{metaLine}</p> : null
           })()}
           {showWelcome ? (
             <WelcomeGuide onLogin={state.login} onOpenBili={state.openBili} onOpenSettings={() => setTab('settings')} busy={state.sessionBusy} />

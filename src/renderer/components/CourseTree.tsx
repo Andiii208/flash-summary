@@ -20,6 +20,10 @@ export interface CourseTreeProps {
   /** 健康巡查 2026-09-12 批5: a course-map aggregation is in flight — every
    *  map button disables (aggregation can take seconds on large courses). */
   courseMapBusy?: boolean
+  /** 批4 (P4): 紧凑行变体——「我的学习」组内专用（与「全部课程」区分密度）：
+   *  副行只在展开时出现（名全显优先，副行让位）、字徽不渲染（与左侧学科色条
+   *  和课名首字重复）、lesson 徽标收 dot。度量见 style.css 的 .course-tree.compact。 */
+  compact?: boolean
   /** C6: remove an empty (never-processed) course. */
   onRemoveCourse?: (courseId: string) => void
   /** M4.1: open the course-level mind map dialog (决策点 D7 entry). */
@@ -40,6 +44,7 @@ export function CourseTree({
   sameCourseIds,
   harvestInflight,
   courseMapBusy,
+  compact = false,
   onRemoveCourse,
   onCourseMap,
   onToggle,
@@ -51,7 +56,7 @@ export function CourseTree({
     return <p class="msg">{searching ? '没有匹配的课程' : '暂无课程，请先登录 CAS 刷新'}</p>
   }
   return (
-    <div class="course-tree">
+    <div class={`course-tree${compact ? ' compact' : ''}`}>
       {tree.map((course) => (
         <CourseRow
           key={course.id}
@@ -61,6 +66,7 @@ export function CourseTree({
           sameCourse={sameCourseIds.has(course.id)}
           inflight={harvestInflight?.has(course.id) ?? false}
           mapBusy={courseMapBusy ?? false}
+          compact={compact}
           onRemoveCourse={onRemoveCourse}
           onCourseMap={onCourseMap}
           onToggle={onToggle}
@@ -82,6 +88,8 @@ interface CourseRowProps {
   inflight: boolean
   /** 健康巡查 2026-09-12 批5: a course-map aggregation is in flight. */
   mapBusy: boolean
+  /** 批4 (P4): 紧凑行变体（我的学习组内）——见 CourseTreeProps.compact。 */
+  compact: boolean
   /** C6: remove an empty course (propagated from CourseTree). */
   onRemoveCourse?: (courseId: string) => void
   onCourseMap?: (courseId: string) => void
@@ -92,7 +100,16 @@ interface CourseRowProps {
   onToggleMine: (courseId: string, mine: boolean) => void | Promise<void>
 }
 
-function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, mapBusy, onRemoveCourse, onCourseMap, onToggle, onSelect, onHarvestLessons, onToggleMine }: CourseRowProps): JSX.Element {
+/** 批4 (P4): 课时徽标——紧凑行收成状态圆点（.badge-dot 单一定义 + ok 色），
+ *  课时标题拿回 ~40px；全文进 title。默认行保持「已处理✓/未处理」药丸。 */
+function LessonBadge({ hasNote, compact }: { hasNote: boolean; compact: boolean }): JSX.Element {
+  if (compact) {
+    return <span class={`badge-dot${hasNote ? ' ok' : ''}`} title={hasNote ? '已处理' : '未处理'} />
+  }
+  return <span class={`badge${hasNote ? ' ok' : ''}`}>{hasNote ? '已处理✓' : '未处理'}</span>
+}
+
+function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, mapBusy, compact, onRemoveCourse, onCourseMap, onToggle, onSelect, onHarvestLessons, onToggleMine }: CourseRowProps): JSX.Element {
   const sub = courseSubLine(course)
   // C6: only never-processed courses are deletable (cascade protection).
   const deletable = course.lessons.length === 0 && course.noteCount === 0 && onRemoveCourse != null
@@ -120,9 +137,13 @@ function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, map
       <div class="course-row-head">
         <button class="course-head" onClick={() => onToggle(course.id)} aria-expanded={expanded} title={course.name}>
           <span class="caret">{expanded ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}</span>
-          <span class="course-mono" aria-hidden="true">
-            {courseAvatarChar(course.name)}
-          </span>
+          {/* 批4 (P4): 紧凑行不渲染字徽——它与左侧学科色条、课名首字三者重复，
+              省下的 28px 全给课名（名全显优先）。 */}
+          {!compact && (
+            <span class="course-mono" aria-hidden="true">
+              {courseAvatarChar(course.name)}
+            </span>
+          )}
           <span class="course-name">{course.name}</span>
           {course.source === 'bilibili' && <span class="badge bili">B站</span>}
           {sameCourse && <span class="badge same">同课</span>}
@@ -169,7 +190,9 @@ function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, map
         }}
         onCancel={() => setPendingDelete(false)}
       />
-      {sub != null && <div class="course-sub">{sub}</div>}
+      {/* 批4 (P4): 副行让位——紧凑行收起时不渲染副行（教师·时间·教室），展开才
+          出现；默认行（全部课程）保持常显副行。两档密度由此区分。 */}
+      {sub != null && (!compact || expanded) && <div class="course-sub">{sub}</div>}
       {expanded &&
         (course.lessons.length === 0 ? (
           <div class="lesson-row empty">
@@ -191,7 +214,7 @@ function CourseRow({ course, expanded, selectedLesson, sameCourse, inflight, map
               onClick={() => onSelect(lesson.id)}
             >
               <span class="lesson-title">{lesson.title}</span>
-              <span class={`badge${lesson.hasNote ? ' ok' : ''}`}>{lesson.hasNote ? '已处理✓' : '未处理'}</span>
+              <LessonBadge hasNote={lesson.hasNote} compact={compact} />
             </button>
           ))
         ))}

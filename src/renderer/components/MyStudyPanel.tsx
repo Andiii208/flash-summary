@@ -75,6 +75,9 @@ function StudyGroup({ label, count, hint, children }: StudyGroupProps): JSX.Elem
   )
 }
 
+/** 批4 (P4): 三组共用一棵紧凑行 CourseTree——与侧栏「全部课程」的默认行区分
+ *  密度（副行收起时让位、字徽不渲染、lesson 徽标收 dot、行距/内边距各收一档，
+ *  度量见 style.css 的 .course-tree.compact）。 */
 function renderTree(
   tree: CourseTreeInfo[],
   props: MyStudyPanelProps,
@@ -89,6 +92,7 @@ function renderTree(
       sameCourseIds={sameIds}
       harvestInflight={props.harvestInflight}
       courseMapBusy={props.courseMapBusy}
+      compact
       onRemoveCourse={props.onRemoveCourse}
       onCourseMap={props.onCourseMap}
       onToggle={props.onToggle}

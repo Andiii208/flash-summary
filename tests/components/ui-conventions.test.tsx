@@ -68,6 +68,34 @@ describe('课程行的三个动作键（批6 T40）', () => {
     expect(labels[1]).toContain('课程导图')
     expect(labels[2]).toContain('删除课程')
   })
+
+  // 批4 (plan 2026-10-18 P2/P4)：三键改 hover 显现（纯 CSS：opacity/width 过渡，
+  // DOM 一像素不动）。这条用例钉的正是「DOM 不动」——紧凑行变体（我的学习组内）
+  // 初渲染同样必须是 3 个键、同一顺序；谁把按键改成条件渲染，这里先红。
+  it('批4 (P2/P4): 紧凑行变体下仍是三个键、同一顺序（hover 显现不许动 DOM）', () => {
+    const host = mount(
+      <CourseTree
+        tree={[COURSE]}
+        compact
+        selectedLesson=""
+        expanded={new Set()}
+        searching={false}
+        sameCourseIds={new Set<string>()}
+        onToggle={() => undefined}
+        onSelect={() => undefined}
+        onHarvestLessons={() => undefined}
+        onToggleMine={() => undefined}
+        onCourseMap={() => undefined}
+        onRemoveCourse={() => undefined}
+      />
+    )
+    const buttons = [...host.querySelectorAll('.course-row-head .pin-btn')]
+    expect(buttons).toHaveLength(3)
+    const labels = buttons.map((b) => b.getAttribute('aria-label') ?? '')
+    expect(labels[0]).toContain('收藏')
+    expect(labels[1]).toContain('课程导图')
+    expect(labels[2]).toContain('删除课程')
+  })
 })
 
 describe('面板行动条（批6 T41）', () => {

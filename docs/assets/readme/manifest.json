@@ -2,37 +2,37 @@
  "hero": {
   "station": "hero",
   "width": 1440,
-  "bytes": 232133
+  "bytes": 230756
  },
  "tasks": {
   "station": "tasks",
   "width": 1320,
-  "bytes": 152204
+  "bytes": 151695
  },
  "qa": {
   "station": "qa",
   "width": 1320,
-  "bytes": 159173
+  "bytes": 158788
  },
  "mindmap": {
   "station": "mindmap",
   "width": 1320,
-  "bytes": 129295
+  "bytes": 128918
  },
  "browser": {
   "station": "browser",
   "width": 1320,
-  "bytes": 166715
+  "bytes": 157005
  },
  "running": {
   "station": "running",
   "width": 1320,
-  "bytes": 93739
+  "bytes": 90340
  },
  "empty": {
   "station": "empty",
   "width": 1320,
-  "bytes": 70267
+  "bytes": 70537
  },
  "gate": {
   "station": "gate",
@@ -42,12 +42,12 @@
  "bili": {
   "station": "bili",
   "width": 960,
-  "bytes": 60825
+  "bytes": 60810
  },
  "bili-preview": {
   "station": "bili-preview",
   "width": 960,
-  "bytes": 66744
+  "bytes": 66750
  },
  "handout": {
   "station": "handout",
@@ -57,11 +57,11 @@
  "views-strip": {
   "station": "views",
   "width": 1120,
-  "bytes": 213249
+  "bytes": 211840
  },
  "demo.gif": {
   "station": "gif",
   "width": 960,
-  "bytes": 522336
+  "bytes": 499596
  }
 }

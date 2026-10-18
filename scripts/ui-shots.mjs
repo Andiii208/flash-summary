@@ -238,7 +238,7 @@ async function main() {
       await sleep(250)
       notedClicked =
         (await cdp.eval(`(() => {
-          const noted = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok')
+          const noted = document.querySelector('.sidebar .lesson-row:not(.empty) .badge.ok, .sidebar .lesson-row:not(.empty) .badge-dot.ok')
           if (noted != null) { noted.closest('.lesson-row').click(); return true }
           return false
         })()`)) === true
