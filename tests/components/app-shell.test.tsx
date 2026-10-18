@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { App } from '../../src/renderer/App'
 import { render } from 'preact'
 import { mount, click, input } from '../helpers/preact'
-import type { CourseTreeInfo, SeuSummaryBridge } from '../../src/shared/bridge'
+import type { CourseTreeInfo, SeuSummaryBridge, TermOption } from '../../src/shared/bridge'
 import type { ApiResult } from '../../src/shared/api-result'
 import type { Note } from '../../src/shared/notes/schema'
 import { makeBridge, ok, fakeState, NOTE_ROWS, TASK_ROWS, setListTotals } from '../helpers/fake-app-bridge'
@@ -700,6 +700,32 @@ describe('App shell (useAppState over a mocked bridge)', () => {
     // D6-A: Ctrl+K toggles the browser back closed (the chord is free).
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
     await waitForGone('[data-testid="course-browser"]')
+  })
+
+  // 批5 (plan 2026-10-18, P6/P7, D2=A): 全屏学期选项 = 平台目录 ∪ 本地去重；
+  // 选中还没收录的学期，空态「去刷新这个学期」关窗 + 记住该学期 + 当次刷新即按
+  // acteId 拉（复用侧栏 chooseRefreshTerm/refreshTree 同一对 handler，桥面不变）。
+  it('批5 (P7): 全屏空态「去刷新这个学期」→ 关窗、记住该学期并按 acteId 刷新', { timeout: 15000 }, async () => {
+    const bridge = makeBridge()
+    bridge.school.session = vi.fn(async () => ok({ state: 'logged_in' as const }))
+    bridge.school.listTerms = vi.fn(async (): Promise<ApiResult<TermOption[]>> => ok([
+      { id: 37, academicYear: '2026-2027', term: 2, currentTerm: true, label: '2026-2027 第二学期' }
+    ]))
+    const host = mount(<App bridge={bridge} />)
+    await expandAllCourses()
+    click(host.querySelector('[data-testid="course-browser-open"]'))
+    await waitForSelector('[data-testid="course-browser"]')
+    const termSelect = host.querySelectorAll<HTMLSelectElement>('[data-testid="course-browser"] .course-browser-select')[0]
+    // 平台目录学期（本地一门课都没有）也出现在全屏选项里——用户「看不到所有学期」的观感根因。
+    expect([...termSelect.options].map((o) => o.textContent)).toContain('2026-2027 第二学期')
+    termSelect.value = '2026-2027-2'
+    termSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitForSelector('[data-testid="course-browser-term-empty"]')
+    expect(host.querySelector('[data-testid="course-browser-term-empty"]')?.textContent).toContain('本地还没有收录')
+    click(host.querySelector('[data-testid="course-browser-term-empty"] button'))
+    await waitForGone('[data-testid="course-browser"]')
+    await vi.waitFor(() => expect(bridge.school.setRefreshTerm).toHaveBeenCalledWith(37))
+    await vi.waitFor(() => expect(bridge.school.listCourses).toHaveBeenCalledWith(37))
   })
 
   // 批4 (plan 2026-09-20, P9/D5): 「我的学习」全屏展开——入口键挂在标题旁，

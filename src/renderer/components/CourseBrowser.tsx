@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { JSX } from 'preact'
 import { ChevronDown, ChevronRight, GitBranch, Star, Trash2 } from 'lucide-preact'
-import type { CourseTreeInfo } from '../../shared/bridge'
+import type { CourseTreeInfo, TermOption } from '../../shared/bridge'
 import { courseMatchesQuery } from '../../shared/course-search'
 import { courseAvatarChar, courseSubParts, termLabel } from '../../shared/course-display'
 import { orderMyCoursesFirst } from '../../shared/course-order'
@@ -15,6 +15,9 @@ export interface CourseBrowserProps {
   open: boolean
   /** The full LOCAL catalog (state.tree) — the browser is a read view over it. */
   tree: CourseTreeInfo[]
+  /** 批5 (plan 2026-10-18, P6, D2=A): the platform term catalog — unioned with the local terms
+   *  so a semester the user never refreshed is still selectable here. */
+  termOptions: TermOption[]
   /** Currently selected lesson, highlighted inside an expanded card. */
   selectedLessonId?: string
   /** 批5: the same handlers the sidebar rows use. */
@@ -28,6 +31,10 @@ export interface CourseBrowserProps {
   harvestInflight?: ReadonlySet<string>
   /** 健康巡查批5: a course-map aggregation is running — map buttons disable. */
   courseMapBusy?: boolean
+  /** 批5 (plan 2026-10-18, P7): 去刷新——关窗 + 记住该学期 + 立即刷新课程（编舞在 App 侧）。 */
+  onRefreshTerm: (acteId: number | null) => void
+  /** 批5 (plan 2026-10-18): 刷新在途时「去刷新」按钮走仓库唯一 busy 形态（省略号 + disabled）。 */
+  refreshBusy?: boolean
   onClose: () => void
 }
 
@@ -56,6 +63,56 @@ const STATUS_DEFS: StatusDef[] = [
 
 const TERM_NULL = '__term_null__'
 
+/** 批5 (plan 2026-10-18, P6, D2=A): 学期筛选的一个选项。平台目录项按 `学年-学期` 归一成课程
+ *  term 字面量（与本地同键去重），并记住 acteId 供空态「去刷新」用。 */
+interface TermFilterOption {
+  value: string
+  label: string
+  acteId: number | null
+}
+
+/** 批5 (plan 2026-10-18, P6, D2=A): 选项 = 平台目录 ∪ 本地去重 term，展示统一走 termLabel。
+ *  平台项与本地项同键（`YYYY-YYYY-N`）自动去重；存量 YYYY-YYYY 不在平台目录
+ *  里、原样保留（P11 接受的迁移态）。倒序 = 新学期在前，与原本地去重排序同口径。 */
+function buildTermFilterOptions(termOptions: TermOption[], tree: CourseTreeInfo[]): TermFilterOption[] {
+  const byValue = new Map<string, TermFilterOption>()
+  for (const option of termOptions) {
+    const value = `${option.academicYear}-${option.term}`
+    byValue.set(value, { value, label: termLabel(value), acteId: option.id })
+  }
+  for (const course of tree) {
+    const term = course.term
+    if (term == null || term === '' || byValue.has(term)) continue
+    byValue.set(term, { value: term, label: termLabel(term), acteId: null })
+  }
+  return [...byValue.values()].sort((a, b) => b.value.localeCompare(a.value))
+}
+
+/** 批5 (plan 2026-10-18, P7): 选中还没收录的学期——如实空态（不假装有课）+ 一键「去刷新」：
+ *  关窗、记住该学期并立即刷新，编舞在 App 侧（复用侧栏同一对 handler）。
+ *  文案只陈述可核对的事实（本地无该 term 的课）：app 没有按学期粒度的刷新历史
+ *  （refreshMeta 只记最后一次刷新），分不出「从未刷新」与「刷新过但 0 门落库」
+ *  （P10 场景），写「还没刷新过」会是一句假话——独立审查 2026-10-19 回补订正。 */
+function TermEmptyState({ option, busy, onRefresh }: {
+  option: TermFilterOption
+  busy: boolean
+  onRefresh: (acteId: number | null) => void
+}): JSX.Element {
+  return (
+    <div class="course-browser-empty course-browser-term-empty" data-testid="course-browser-term-empty">
+      <span>本地还没有收录「{option.label}」的课程。</span>
+      <button
+        class="btn small"
+        title="关闭课程浏览器，记住这个学期并立即刷新课程"
+        disabled={busy}
+        onClick={() => onRefresh(option.acteId)}
+      >
+        {busy ? '刷新中…' : '去刷新这个学期'}
+      </button>
+    </div>
+  )
+}
+
 /**
  * 批4 (plan 2026-09-13, D5-A): near-fullscreen course browser — the sidebar
  * is 304px wide and truncates exactly the fields that tell 212 courses named
@@ -66,6 +123,7 @@ const TERM_NULL = '__term_null__'
 export function CourseBrowser({
   open,
   tree,
+  termOptions,
   selectedLessonId,
   onSelectLesson,
   onToggleMine,
@@ -74,6 +132,8 @@ export function CourseBrowser({
   onCourseMap,
   harvestInflight,
   courseMapBusy = false,
+  onRefreshTerm,
+  refreshBusy = false,
   onClose
 }: CourseBrowserProps): JSX.Element | null {
   const [query, setQuery] = useState('')
@@ -112,13 +172,9 @@ export function CourseBrowser({
     searchRef.current?.focus()
   }, [open])
 
-  const terms = useMemo(() => {
-    const set = new Set<string>()
-    for (const course of tree) {
-      if (course.term != null && course.term !== '') set.add(course.term)
-    }
-    return [...set].sort((a, b) => b.localeCompare(a))
-  }, [tree])
+  // 批5 (plan 2026-10-18, P6, D2=A): 学期选项 = 平台目录 ∪ 本地去重 term——平台目录项与本地
+  // 项同键去重，存量 YYYY-YYYY 原样保留。取代「只从本地已收录课程去重」。
+  const termFilterOptions = useMemo(() => buildTermFilterOptions(termOptions, tree), [termOptions, tree])
 
   const matches = useMemo(() => {
     const filtered = tree.filter((course) => {
@@ -146,6 +202,12 @@ export function CourseBrowser({
   if (!open) return null
   const shown = matches.slice(0, visible)
   const filtersActive = term !== 'all' || source !== 'all' || statuses.size > 0 || teacher != null || sort !== 'default' || query.trim() !== ''
+  // 批5 (plan 2026-10-18, P7): 选中的学期在本地一门课都没有（平台目录里有、还没刷新过）——空态
+  // 如实说明并给「去刷新」，而不是用通用空态让用户以为筛错了。
+  const selectedTerm = term === 'all' || term === TERM_NULL
+    ? undefined
+    : termFilterOptions.find((option) => option.value === term)
+  const termUnrefreshed = selectedTerm != null && !tree.some((course) => course.term === selectedTerm.value)
   const clearFilters = (): void => {
     setQuery('')
     setTerm('all')
@@ -202,6 +264,7 @@ export function CourseBrowser({
           <select
             class="course-browser-select"
             aria-label="按学期筛选"
+            title="只筛选本地已收录的课（还没收录的学期也能选，空态里可一键去刷新）"
             value={term}
             onChange={(e) => {
               setTerm((e.target as HTMLSelectElement).value)
@@ -209,9 +272,9 @@ export function CourseBrowser({
             }}
           >
             <option value="all">全部学期</option>
-            {terms.map((t) => (
-              <option key={t} value={t}>
-                {termLabel(t)}
+            {termFilterOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
               </option>
             ))}
             <option value={TERM_NULL}>（无学期）</option>
@@ -266,7 +329,11 @@ export function CourseBrowser({
         </div>
         <div class="course-browser-body">
           {matches.length === 0 ? (
-            <p class="course-browser-empty">没有匹配的课程——试试只搜教师名，或清除筛选。</p>
+            termUnrefreshed && selectedTerm != null ? (
+              <TermEmptyState option={selectedTerm} busy={refreshBusy} onRefresh={onRefreshTerm} />
+            ) : (
+              <p class="course-browser-empty">没有匹配的课程——试试只搜教师名，或清除筛选。</p>
+            )
           ) : (
             <>
               <div class="course-browser-grid" data-testid="course-browser-grid">

@@ -7,12 +7,12 @@
  "tasks": {
   "station": "tasks",
   "width": 1320,
-  "bytes": 151695
+  "bytes": 151697
  },
  "qa": {
   "station": "qa",
   "width": 1320,
-  "bytes": 158788
+  "bytes": 158794
  },
  "mindmap": {
   "station": "mindmap",
@@ -22,12 +22,12 @@
  "browser": {
   "station": "browser",
   "width": 1320,
-  "bytes": 157005
+  "bytes": 156993
  },
  "running": {
   "station": "running",
   "width": 1320,
-  "bytes": 90340
+  "bytes": 90570
  },
  "empty": {
   "station": "empty",
@@ -62,6 +62,6 @@
  "demo.gif": {
   "station": "gif",
   "width": 960,
-  "bytes": 499596
+  "bytes": 501368
  }
 }

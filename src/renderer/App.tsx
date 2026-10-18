@@ -239,6 +239,15 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
   // the login state the user navigated for.
   const [courseBrowserOpen, setCourseBrowserOpen] = useState(false)
   const closeCourseBrowser = useCallback((): void => setCourseBrowserOpen(false), [])
+  // 批5 (plan 2026-10-18, P6/P7, D2=A): 全屏浏览器里选中平台目录里还没收录的学期时的一键闭环
+  // ——关窗、记住该学期并立即刷新。复用侧栏同一对 handler（chooseRefreshTerm
+  // 同步写 refreshTermRef，refreshTree 当次即按新 acteId 拉）；桥面契约不变
+  // （listTerms/setRefreshTerm 已存在，不新增 IPC 方法）。
+  const refreshTermFromBrowser = useCallback((acteId: number | null): void => {
+    closeCourseBrowser()
+    state.chooseRefreshTerm(acteId)
+    void state.refreshTree()
+  }, [closeCourseBrowser, state.chooseRefreshTerm, state.refreshTree])
   // 批4 (plan 2026-09-20, P9/D5): 「我的学习」近全屏展开——同一套三件套
   // （状态 / 快捷键 / 挂载点），快捷键 Ctrl+M（应用菜单未占用该组合）。
   const [myStudyOpen, setMyStudyOpen] = useState(false)
@@ -429,6 +438,7 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
       <CourseBrowser
         open={courseBrowserOpen}
         tree={state.tree}
+        termOptions={state.termOptions}
         selectedLessonId={state.currentLesson}
         onSelectLesson={state.selectLesson}
         onToggleMine={state.toggleMine}
@@ -444,6 +454,8 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
         }}
         harvestInflight={state.harvestInflight}
         courseMapBusy={state.courseMapBusy}
+        refreshBusy={state.refreshBusy}
+        onRefreshTerm={refreshTermFromBrowser}
         onClose={closeCourseBrowser}
       />
       {/* 批4 (plan 2026-09-20, P9/D5): 「我的学习」全屏弹层——渲染在课程浏览器
@@ -530,6 +542,7 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
                 class="tree-term-select"
                 aria-label="选择要刷新的学期"
                 data-testid="refresh-term-select"
+                title="选择下次「刷新课程」拉取哪个学期（选中不会立即刷新）"
                 value={state.refreshTermId == null ? '' : String(state.refreshTermId)}
                 disabled={state.refreshBusy}
                 onChange={(e) => {

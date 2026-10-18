@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act } from 'preact/test-utils'
 import { CourseBrowser } from '../../src/renderer/components/CourseBrowser'
-import type { CourseTreeInfo } from '../../src/shared/bridge'
+import type { CourseTreeInfo, TermOption } from '../../src/shared/bridge'
 import { mount, click, input } from '../helpers/preact'
 
 /** 批4/批5 (plan 2026-09-13): the fullscreen course browser — search, count
  *  line, chunked reveal, empty state, modal exits, and the 批5 filter/sort/
- *  card-action layer. */
+ *  card-action layer.
+ *  批5 (plan 2026-10-18, P6/P7, D2=A): the term filter is the UNION of the
+ *  platform term catalog and the local deduped terms, with an honest empty
+ *  state + a 去刷新 action for a semester that has no local courses yet. */
 
 function courseOf(id: string, name: string, teacher = '汪海'): CourseTreeInfo {
   return {
@@ -27,6 +30,15 @@ const TREE: CourseTreeInfo[] = [
   { ...courseOf('c3', '（中英字幕完结）斯坦福CS224N', '吴恩达'), source: 'bilibili' as const, isMine: true, term: '2025-2026' }
 ]
 
+/** 批5 (P6, D2=A): the platform term catalog — 2026-2027 第二学期 is the
+ *  current term (never refreshed locally here) and 2024-2025 第一学期 is an
+ *  older one; both have NO local courses in TREE, which is exactly the
+ *  «selectable but empty» case the union has to make visible. */
+const TERM_OPTIONS: TermOption[] = [
+  { id: 37, academicYear: '2026-2027', term: 2, currentTerm: true, label: '2026-2027 第二学期' },
+  { id: 35, academicYear: '2024-2025', term: 1, currentTerm: false, label: '2024-2025 第一学期' }
+]
+
 /** Preact listens for the native change event on <select> — set the value and
  *  fire it inside act so the controlled re-render flushes. */
 function selectValue(select: HTMLSelectElement | null, value: string): void {
@@ -41,11 +53,13 @@ function makeProps() {
   return {
     open: true as const,
     tree: TREE,
+    termOptions: TERM_OPTIONS,
     onSelectLesson: vi.fn(),
     onToggleMine: vi.fn(),
     onHarvestLessons: vi.fn(),
     onRemoveCourse: vi.fn(),
     onCourseMap: vi.fn(),
+    onRefreshTerm: vi.fn(),
     onClose: vi.fn()
   }
 }
@@ -107,10 +121,20 @@ describe('CourseBrowser', () => {
     expect(host.querySelector('.course-browser-empty')?.textContent).toContain('没有匹配的课程')
   })
 
-  it('filters by term and by source via the selects (批5)', () => {
+  it('filters by term and by source via the selects (批5 筛选; plan 2026-10-18 P6/D2=A 并集口径)', () => {
     const props = makeProps()
     const host = mount(<CourseBrowser {...props} />)
     const selects = [...host.querySelectorAll<HTMLSelectElement>('.course-browser-select')]
+    // 并集口径：平台目录学期（无本地课程也能选）+ 本地去重 term（存量 YYYY-YYYY
+    // 原样保留）同列，展示统一走 termLabel；倒序 = 新学期在前。
+    expect([...selects[0].options].map((o) => o.textContent)).toEqual([
+      '全部学期',
+      '2026-2027 第二学期',
+      '2026-2027',
+      '2025-2026',
+      '2024-2025 第一学期',
+      '（无学期）'
+    ])
     selectValue(selects[0], '2025-2026')
     expect(host.querySelectorAll('.course-card')).toHaveLength(1)
     expect(host.querySelector('.course-card')?.textContent).toContain('斯坦福')
@@ -119,6 +143,55 @@ describe('CourseBrowser', () => {
     // Source narrows the term selection further: B站 AND 2026-2027 = none.
     selectValue(selects[0], '2026-2027')
     expect(host.querySelector('.course-browser-empty')).not.toBeNull()
+    // 本地学期有课却被其他筛选挤空 → 通用空态（不是「还没刷新」的学期空态）。
+    expect(host.querySelector('[data-testid="course-browser-term-empty"]')).toBeNull()
+  })
+
+  it('批5 (P6): 平台目录学期与本地 term 同键去重，刷新过的学期按平台选项筛得出本地课', () => {
+    const props = makeProps()
+    // 一门已收录进「2026-2027 第二学期」的课（平台 acteId 37 的本地形态）。
+    const tree = [...TREE, { ...courseOf('c4', '操作系统原理', '李四'), term: '2026-2027-2' }]
+    const host = mount(<CourseBrowser {...props} tree={tree} />)
+    const termSelect = host.querySelectorAll<HTMLSelectElement>('.course-browser-select')[0]
+    // 平台项与本地项同键 → 选项里只出现一次，不并列两条同名学期。
+    expect([...termSelect.options].map((o) => o.value)).toEqual(['all', '2026-2027-2', '2026-2027', '2025-2026', '2024-2025-1', '__term_null__'])
+    selectValue(termSelect, '2026-2027-2')
+    expect(host.querySelectorAll('.course-card')).toHaveLength(1)
+    expect(host.querySelector('.course-card')?.textContent).toContain('操作系统原理')
+  })
+
+  it('批5 (P7): 选中还没收录的学期给如实空态 + 「去刷新」带上 acteId', () => {
+    const props = makeProps()
+    const host = mount(<CourseBrowser {...props} />)
+    const selects = [...host.querySelectorAll<HTMLSelectElement>('.course-browser-select')]
+    selectValue(selects[0], '2024-2025-1')
+    expect(host.querySelectorAll('.course-card')).toHaveLength(0)
+    const empty = host.querySelector('[data-testid="course-browser-term-empty"]')
+    expect(empty?.textContent).toContain('本地还没有收录')
+    expect(empty?.textContent).toContain('2024-2025 第一学期')
+    // 只写能核对的事实：app 没有按学期粒度的刷新历史，分不出「从未刷新」与
+    // 「刷新过但 0 门」（P10）——文案不得声称「还没刷新过」（独立审查订正钉子）。
+    expect(empty?.textContent).not.toContain('还没刷新过')
+    const go = [...(empty?.querySelectorAll('button') ?? [])].find((b) => b.textContent === '去刷新这个学期')
+    click(go ?? null)
+    expect(props.onRefreshTerm).toHaveBeenCalledWith(35)
+  })
+
+  it('批5 (P7): 刷新在途时「去刷新」读「刷新中…」并禁用（仓库唯一 busy 形态）', () => {
+    const props = makeProps()
+    const host = mount(<CourseBrowser {...props} refreshBusy />)
+    const selects = [...host.querySelectorAll<HTMLSelectElement>('.course-browser-select')]
+    selectValue(selects[0], '2024-2025-1')
+    const button = host.querySelector<HTMLButtonElement>('[data-testid="course-browser-term-empty"] button')
+    expect(button?.textContent).toBe('刷新中…')
+    expect(button?.disabled).toBe(true)
+  })
+
+  it('批5 (P9): 学期 select 带 title 说明「只筛选本地已收录」', () => {
+    const props = makeProps()
+    const host = mount(<CourseBrowser {...props} />)
+    const termSelect = host.querySelectorAll<HTMLSelectElement>('.course-browser-select')[0]
+    expect(termSelect.getAttribute('title')).toContain('只筛选本地已收录的课')
   })
 
   it('filters by status chips with union semantics (批5)', () => {
