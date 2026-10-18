@@ -858,7 +858,8 @@ describe('SettingsPanel 批6 H21: 重试 / B站退出 / 浏览的在途态', () 
         })
     )
     const host = mount(<SettingsPanel {...baseProps} settings={null} onChooseCacheDir={onChooseCacheDir} />)
-    // 「任务缓存」行与「资料库」行各有一颗「浏览…」——必须按行定位，别点到资料库那颗
+    // 批7 (P27) 后：「资料库」行读「迁移到…」（带确认闸门），只有「任务缓存」行
+    // 还是无害的「浏览…」——按行定位仍然必须，别点到资料库那颗
     const cacheRow = (): Element | null =>
       Array.from(host.querySelectorAll('.settings-row')).find((r) => r.textContent?.includes('任务缓存')) ?? null
     const button = (): HTMLButtonElement | null =>
@@ -872,5 +873,94 @@ describe('SettingsPanel 批6 H21: 重试 / B站退出 / 浏览的在途态', () 
     expect(button()?.disabled).toBe(true)
     gate.settle?.()
     await vi.waitFor(() => expect(button()?.textContent).toBe('浏览…'))
+  })
+})
+
+/**
+ * 批7 (P27, plan 2026-10-18-ux-audit-remediation)：资料库迁移的确认闸门。
+ *
+ * 根因：「浏览…」与任务缓存那行的无害按钮同名，掩盖了「整库迁移 + 需重启」
+ * 的重量——renderer 的 chooseLibrary 直接发 IPC，选完目录即 migrateLibrary
+ * （main 侧只守「有任务在跑则拒绝」）。退出登录/删除 Provider/清空任务都有
+ * Dialog 确认，唯独重量最大的整库迁移没有。
+ */
+describe('SettingsPanel 批7 P27: 资料库迁移确认闸门', () => {
+  const base = {
+    session: 'logged_out' as const,
+    sessionInfo: { savedAt: null, expiresAt: null },
+    sessionBusy: false,
+    onLogin: () => undefined,
+    onLogout: () => undefined,
+    providers: null,
+    providerBusy: false,
+    onSaveProvider: async () => true,
+    onRemoveProvider: () => undefined,
+    onSetCacheDir: () => undefined,
+    onSetTheme: () => undefined,
+    onChooseLibrary: () => undefined,
+    onOpenPath: () => undefined
+  }
+  const LOADED = { libraryRoot: 'L', cacheDir: 'C:/cache', theme: 'dark' as const }
+
+  const migrateBtn = (host: HTMLElement): HTMLButtonElement | null =>
+    host.querySelector<HTMLButtonElement>('[data-testid="library-migrate"]')
+
+  it('按钮读「迁移到…」而不是无害的「浏览…」（与任务缓存行消歧）', () => {
+    // onChooseCacheDir 给了，任务缓存行的「浏览…」才渲染——对照才成立
+    const host = mount(<SettingsPanel {...base} settings={LOADED} onChooseCacheDir={vi.fn()} />)
+    expect(migrateBtn(host)?.textContent).toBe('迁移到…')
+    // 任务缓存行仍然是那颗无害的「浏览…」
+    const cacheRow = Array.from(host.querySelectorAll('.settings-row')).find((r) => r.textContent?.includes('任务缓存'))
+    expect(cacheRow?.textContent).toContain('浏览…')
+  })
+
+  it('迁移在途时按钮读「迁移中…」+ disabled，点不开确认弹窗', () => {
+    const onChooseLibrary = vi.fn()
+    const host = mount(<SettingsPanel {...base} settings={LOADED} onChooseLibrary={onChooseLibrary} libraryBusy />)
+    expect(migrateBtn(host)?.textContent).toBe('迁移中…')
+    expect(migrateBtn(host)?.disabled).toBe(true)
+    click(migrateBtn(host))
+    expect(host.querySelector('.dialog')).toBeNull()
+    expect(onChooseLibrary).not.toHaveBeenCalled()
+  })
+
+  it('点「迁移到…」先出共享 Dialog 确认：四件事实齐全，且不直接发 IPC', () => {
+    const onChooseLibrary = vi.fn()
+    const host = mount(<SettingsPanel {...base} settings={LOADED} onChooseLibrary={onChooseLibrary} />)
+    click(migrateBtn(host))
+    const dialog = host.querySelector('.dialog')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.querySelector('.dialog-title')?.textContent).toBe('迁移资料库到新位置？')
+    const message = dialog?.querySelector('.dialog-message')?.textContent ?? ''
+    expect(message).toContain('全部数据')
+    expect(message).toContain('重启应用才能生效')
+    expect(message).toContain('旧资料库会保留作兜底')
+    expect(message).toContain('暂时不支持从新位置还原回旧位置')
+    // 批7 审查回补（声明层纪律「只写能核对的事实」）：main 侧 migrateLibrary
+    // 是**复制**语义（library/migrate.ts:4-8 源目录永不被写入；:70 db.backup、
+    // :89 cp 递归复制；ipc.ts:1053 只重写指针）——「移动」既无源码依据又与
+    // 「旧库保留作兜底」自相矛盾。正向钉「复制到」+ 负向钉「移动」，防回归。
+    expect(message).toContain('复制到')
+    expect(message).not.toContain('移动')
+    // 确认键读「选择新位置」——说出下一步真的会发生什么
+    const confirm = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? []).find((b) => b.textContent === '选择新位置')
+    expect(confirm).not.toBeUndefined()
+    // 闸门生效：弹窗开着的时候 IPC 还没发
+    expect(onChooseLibrary).not.toHaveBeenCalled()
+  })
+
+  it('确认后才走 onChooseLibrary；取消则不发且弹窗关闭', () => {
+    const onChooseLibrary = vi.fn()
+    const host = mount(<SettingsPanel {...base} settings={LOADED} onChooseLibrary={onChooseLibrary} />)
+    // 取消支：弹窗关、IPC 不发
+    click(migrateBtn(host))
+    click(Array.from(host.querySelectorAll<HTMLButtonElement>('.dialog button')).find((b) => b.textContent === '取消') ?? null)
+    expect(host.querySelector('.dialog')).toBeNull()
+    expect(onChooseLibrary).not.toHaveBeenCalled()
+    // 确认支：弹窗关、IPC 发一次
+    click(migrateBtn(host))
+    click(Array.from(host.querySelectorAll<HTMLButtonElement>('.dialog button')).find((b) => b.textContent === '选择新位置') ?? null)
+    expect(onChooseLibrary).toHaveBeenCalledOnce()
+    expect(host.querySelector('.dialog')).toBeNull()
   })
 })

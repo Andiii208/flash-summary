@@ -100,6 +100,10 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
   }, [props.settings?.cacheDir])
   // C4: logout needs a confirmation — it clears the whole working context.
   const [pendingLogout, setPendingLogout] = useState(false)
+  // 批7 (P27): 资料库迁移同一个闸门——「浏览…」与任务缓存那行的无害同名按钮
+  // 掩盖了「整库迁移 + 需重启」的重量，选中目录即 migrateLibrary。先确认再走
+  // 原生选择框（与退出登录/删除 Provider/清空任务同一形制）。
+  const [pendingMigrate, setPendingMigrate] = useState(false)
   // 批6 (H21, plan 2026-09-28): 三个慢操作按钮补 busy 三件套（文案省略号 +
   // disabled + hook 侧 in-flight 守卫——ref 守同 tick 连点，state 只管视觉）。
   // 「重试」连点会打两轮 providers.list + settings.get；「退出登录」连点会打两次
@@ -190,7 +194,7 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
         </div>
         {props.session !== 'logged_out' && (
           <div class="settings-row">
-            <span class="settings-hint">{formatSessionInfo(props.sessionInfo, props.session) ?? ''}</span>
+            <span class="msg">{formatSessionInfo(props.sessionInfo, props.session) ?? ''}</span>
           </div>
         )}
         {/* 批1 双源并列: both accounts are managed in one place. */}
@@ -220,10 +224,16 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
           <code class="settings-path" title={props.settings?.libraryRoot ?? ''}>
             {props.settings == null ? '加载中…' : (props.settings.libraryRoot != null && props.settings.libraryRoot !== '' ? props.settings.libraryRoot : '—')}
           </code>
-          <button class="btn small" onClick={props.onChooseLibrary} disabled={props.libraryBusy === true}>
-            {/* 批6 (T42): 同一个「选文件夹」动作此前叫「更改」，而任务缓存那行叫
-                「浏览…」——统一为后者。 */}
-            {props.libraryBusy === true ? '迁移中…' : '浏览…'}
+          <button
+            class="btn small"
+            data-testid="library-migrate"
+            onClick={() => setPendingMigrate(true)}
+            disabled={props.libraryBusy === true}
+          >
+            {/* 批7 (P27): 标签从「浏览…」改为「迁移到…」——与任务缓存那行的无害
+                「浏览…」消歧，按钮自己说出动作的重量。busy 仍是唯一形态（省略号
+                文案 + disabled，在途守卫在 hook 侧）。 */}
+            {props.libraryBusy === true ? '迁移中…' : '迁移到…'}
           </button>
           <button class="btn small" onClick={() => props.onOpenPath('library')}>
             打开
@@ -248,18 +258,18 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
             附件不在内、暂无还原入口，此前只写在代码注释里（AGENTS 声明层纪律）。
             与按钮同条件渲染：没有备份入口的旧调用面不出现孤儿提示。 */}
         {props.onExportLibraryBackup != null && (
-          <p class="settings-hint" data-testid="export-library-backup-hint">
+          <p class="msg" data-testid="export-library-backup-hint">
             仅备份数据库文件（课程/任务/笔记记录）；关键帧与 PPT 等附件不在内，暂不支持从备份还原。
           </p>
         )}
         {props.migrationProgress != null && (
-          <p class="settings-hint">
+          <p class="msg">
             正在复制附件 {props.migrationProgress.copied}/{props.migrationProgress.total} …请勿关闭应用
           </p>
         )}
         {/* 批5: 迁移完成的关键动作（重启）不再只活在 3.5s toast 里。 */}
         {props.libraryMigrated === true && (
-          <p class="settings-hint migration-restart" data-testid="migration-restart-notice">
+          <p class="msg migration-restart" data-testid="migration-restart-notice">
             资料库已迁移，重启应用后生效——重启前已打开的资料库仍是旧位置。
           </p>
         )}
@@ -338,6 +348,27 @@ export function SettingsPanel(props: SettingsPanelProps): JSX.Element {
           props.onLogout()
         }}
         onCancel={() => setPendingLogout(false)}
+      />
+
+      {/* 批7 (P27): 迁移确认——四件可核对的事实：复制全部数据、需重启、旧库保留
+          作兜底、暂无还原入口。与备份提示（「暂不支持从备份还原」）同一口径：
+          还原类能力一个都没有，就不许让用户以为有。
+          批7 审查回补（声明层纪律「只写能核对的事实」）：文案原写「移动」，但
+          main 侧 migrateLibrary 是**复制**语义（library/migrate.ts:4-8 自述
+          'copy db + attachments … The source directory is never written to'；
+          :70 db.backup、:89 cp 递归复制附件、:96-98 回滚只删目标；
+          ipc.ts:1053 只重写 userData 指针）——旧库原样保留才可能有「兜底」，
+          「移动」既无源码依据又与同句自相矛盾，故订正为「复制到」。 */}
+      <Dialog
+        open={pendingMigrate}
+        title="迁移资料库到新位置？"
+        message="将把资料库的全部数据（课程、任务、笔记记录，以及关键帧、PPT 等附件）复制到新选择的位置，完成后需要重启应用才能生效。旧资料库会保留作兜底，重启前仍在使用旧位置；暂时不支持从新位置还原回旧位置。"
+        confirmLabel="选择新位置"
+        onConfirm={() => {
+          setPendingMigrate(false)
+          props.onChooseLibrary()
+        }}
+        onCancel={() => setPendingMigrate(false)}
       />
     </section>
   )
