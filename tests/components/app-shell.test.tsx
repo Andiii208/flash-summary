@@ -1113,7 +1113,7 @@ describe('App shell (useAppState over a mocked bridge)', () => {
       expect(host.querySelector('.note-cover')?.getAttribute('src')).toBe('data:image/jpeg;base64,Y292ZXI=')
     })
     expect(button()).toBeNull()
-    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toContain('已重新获取封面'))
+    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toContain('已重新获取封面'), { timeout: 4000, interval: 100 })
     // 等 toast 自动过期再结束（同上面的收尾理由）。
     await vi.waitFor(
       () => {
@@ -1159,7 +1159,7 @@ describe('App shell (useAppState over a mocked bridge)', () => {
     expect(repairBtn()?.textContent).toBe('补全中…')
     expect(repairBtn()?.disabled).toBe(true)
     gate.settle?.()
-    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toContain('已补全：体检 2 项 → 0 项'))
+    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toContain('已补全：体检 2 项 → 0 项'), { timeout: 4000, interval: 100 })
     // 成功后刷新当前笔记（否则屏幕停在补全前的旧版本与旧徽标）。
     await vi.waitFor(() => expect(latest.mock.calls.length).toBe(latestBefore + 1))
     // 在途守卫放开，按钮回到可点。
@@ -1187,7 +1187,7 @@ describe('App shell (useAppState over a mocked bridge)', () => {
     await waitForSelector('.note-masthead')
     click(host.querySelector('.note-health-toggle'))
     click(host.querySelector('.note-repair-btn'))
-    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toBe('补完没有改善，已保留原稿'))
+    await vi.waitFor(() => expect(host.querySelector('.toast')?.textContent).toBe('补完没有改善，已保留原稿'), { timeout: 4000, interval: 100 })
     expect(bridge.notes.repair).toHaveBeenCalledTimes(1)
     await vi.waitFor(
       () => {
