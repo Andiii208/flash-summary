@@ -16,6 +16,10 @@
  *   --dialog       第三方许可弹层在 960×600 下的钳制与滚动（T36 取证）。
  *   --provider     绑定能力复选框组的布局（T30 取证）。
  *   --mindmap      导图：首屏适应窗口、放大后适应、窄窗适应三态（T15 取证）。
+ *   --drag-sidebar=N  批3 (plan 2026-10-18 P1/P3)：先用**真实鼠标事件**
+ *                  （Input.dispatchMouseEvent，合成 pointer 事件，走与用户一致的
+ *                  拖拽路径）把侧栏拖到 N px，再走后续全部测量——验「拖宽后内容轴
+ *                  与追问坞任何窗宽零重叠」与宽度落盘（CSS 变量 + sessionStorage）。
  *   --zoom         P28：真实改 OS 窗口（user32 SetWindowPos）到 1440/1920/2560，
  *                  逐档验「CSS 视口 = min(窗宽, 1600)」并量「面板右缘→内容盒右缘」
  *                  空白——Emulation 只覆盖 CSS 视口，量不到缩放效果。
@@ -406,6 +410,38 @@ async function probeZoomTiers(cdp, out) {
   await cdp.shot(join(ROOT, '.ui-shots', 'zoom', 'dock-inline.png'))
   setOsWindowSize(1280, 800)
   await sleep(800)
+}
+
+/**
+ * 批3 (plan 2026-10-18-ux-audit-remediation, P1/P3)：真实鼠标事件拖宽侧栏。
+ * Input.dispatchMouseEvent 会合成 pointer 事件——走的是与用户一致的拖拽路径
+ * （use-column-resize 的 window pointermove 通路），不是直接写 CSS 变量。
+ * 分隔条骑在 .sidebar 右缘（中心 x 恒等于当前侧栏宽），所以「拖到 N px」
+ * 就是 mousePressed 在把手中心 → mouseMoved 到 x=N → mouseReleased。
+ * 拖完回报三个真相：aside 实宽、:root 上的 --sidebar-width、快照里的 sidebarWidth。
+ */
+async function dragSidebarTo(cdp, target) {
+  const box = await cdp.json(`(() => {
+    const e = document.querySelector('.sidebar-resizer')
+    const aside = document.querySelector('.sidebar')
+    if (e == null || aside == null) return null
+    const r = e.getBoundingClientRect()
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(innerHeight / 2), current: Math.round(aside.getBoundingClientRect().width) }
+  })()`)
+  if (box == null) return { dragged: false, requested: target, reason: 'no resizer (sidebar collapsed?)' }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 })
+  await sleep(150)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target, y: box.y, button: 'left' })
+  await sleep(250)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target, y: box.y, button: 'left' })
+  await sleep(400)
+  const after = await cdp.json(`(() => {
+    const aside = document.querySelector('.sidebar')
+    let persisted = null
+    try { persisted = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}').sidebarWidth ?? null } catch { /* ignore */ }
+    return { asideW: aside == null ? null : Math.round(aside.getBoundingClientRect().width), cssVar: document.documentElement.style.getPropertyValue('--sidebar-width'), persisted }
+  })()`)
+  return { dragged: true, requested: target, ...box, ...after }
 }
 
 /** A library without recorded consent stops at the 使用须知 gate — walk it. */
@@ -944,6 +980,13 @@ function summarize(out) {
     const o = out.zoomOverlay
     lines.push(o.opened === true ? `zoom 下课程浏览器卡片 ${o.cardW}×${o.cardH} · 视口内 ${o.fits}` : 'zoom 下课程浏览器未能打开')
   }
+  // 批3 (P1/P3)：拖宽是否真的落到三个真相上（aside 实宽 / CSS 变量 / 快照字段）。
+  if (out.sidebarDrag != null) {
+    const d = out.sidebarDrag
+    lines.push(d.dragged === true
+      ? `侧栏拖宽 ${d.current}→${d.requested}：aside 实宽 ${d.asideW} · --sidebar-width ${d.cssVar} · 快照 sidebarWidth ${d.persisted}（三者一致 ${d.asideW === d.requested && d.cssVar === `${d.requested}px` && d.persisted === d.requested ? '✓' : '✗'}）`
+      : `侧栏拖宽未执行：${d.reason ?? '未知'}`)
+  }
   return lines
 }
 
@@ -977,6 +1020,9 @@ async function main() {
     await cdp.eval(`(() => { const b = [...document.querySelectorAll('[data-testid="window-hint"] button')].find((x) => x.textContent === '知道了'); if (b != null) { b.click(); return true } return false })()`)
     await sleep(300)
     await cdp.eval(`document.documentElement.dataset.theme = 'light'`)
+    // 批3 (P1/P3)：拖宽侧栏后再走全部测量（内容轴 / 追问坞 / zoom 档都是拖宽后的几何）。
+    const dragTarget = argOf('--drag-sidebar=')
+    if (dragTarget != null) out.sidebarDrag = await dragSidebarTo(cdp, Number(dragTarget))
     if (has('--empty')) {
       await probeFirstRun(cdp, out)
     } else {

@@ -4,7 +4,7 @@
 
 ## [未发布]
 
-> 方案：docs/plans/2026-10-18-ux-audit-remediation.md **批1 + 批2**（Andiii 试用 0.7.16 报障「音频提取失败: Cannot find module 'ffprobe-static'」——打包版每次转写必炸，high；「排队转写功能好像是个假的，无法使用」——重启后任务永久卡死 + UI 自锁，high）。两批都不动 IPC 桥面（smoke 不适用）。
+> 方案：docs/plans/2026-10-18-ux-audit-remediation.md **批1 + 批2 + 批3**（Andiii 试用 0.7.16 报障「音频提取失败: Cannot find module 'ffprobe-static'」——打包版每次转写必炸，high；「排队转写功能好像是个假的，无法使用」——重启后任务永久卡死 + UI 自锁，high；「左侧课程树不能拖动调整宽度，课程名字看不全」——侧栏宽度写死 304px，medium）。三批都不动 IPC 桥面（smoke 不适用）。
 
 ### 修复
 
@@ -16,6 +16,10 @@
 - **bundle 零 require 闸门（P25）**：`scripts/verify-asar.mjs` 新增断言——出厂 `out/main/index.cjs` 与 `app.asar` 不得出现 `require("ffmpeg-static")/require("ffprobe-static")`（两种引号风格都覆盖；路径段拼接如 `join("node_modules","ffmpeg-static",…)` 不会误伤）。v0.7.16 带病出厂正因为四门禁看不到这条：测试跑在 dev 语义里，require 本来就能解析。
 - **packaged 布局单测（P25）**：新增 `tests/media-binaries.test.ts`（stub `process.resourcesPath` 造「有/无 ffmpeg、ffprobe.exe」两种布局，断言 resources 优先、缺失报清晰错误且不出现 Cannot find module、缓存重置缝生效、dev 布局路径探测）。测试 1635 → **1639**（文件 146 → **147**）。
 - **文档订正（P26）**：`binaries.ts` 旧注释称 `process.resourcesPath` 仅打包后存在——实测 dev 下同样存在（指向 electron dist resources，无 ffmpeg/ 子目录），已按事实改写；README/ARCHITECTURE 中「ffmpeg-static/ffprobe-static 已打包进安装包」的表述同步订正（进 asar 的是 out/，二进制走 extraResources）。
+
+### 改进（体验）
+
+- **侧栏宽度可以拖了，而且记得住（P1/P3）**：左侧课程树此前写死 304px——课名被固定构件挤到省略号，而宽度维度从未引入（无拖拽入口、无记忆）。现在侧栏右缘多了一条 4px 的分隔条（光标变为左右拉伸）：按住拖动即可在 240–480px 之间连续调宽，**双击分隔条复位**默认宽度；宽度与「侧栏收起」记在同一份会话快照里，抓取课时目录/登录往返返回后保持（冷启动仍落干净主页，与既有口径一致）。顺带修掉一个结构性隐患：内容盒宽度与追问坞的宽度公式此前都把 304 当常量写死，侧栏一动它们就会静默算错——现在三处同源引用同一个宽度变量，拖宽时内容轴与追问坞同步收窄/重算（实拍：拖宽后 1440/1920 级窗宽下追问坞与笔记列零重叠；默认 1280 窗拖到最宽时坞落到 200px 下限、可能轻贴笔记列，点坞头一键可折）。测试 1654 → **1659**（文件 149 不变）。
 
 ## [0.7.16] — 2026-10-10 · 自动更新下载 404 修复 + 发布流程加固
 

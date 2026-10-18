@@ -526,7 +526,9 @@ describe('追问坞窄长化与零重叠（P44）', () => {
     // 任务/设置面板轴：批1（plan 2026-09-22-wide-screen-blank-space）起从 860 封顶
     // 改为宽视口弹性上界（内容盒 1248）——笔记盒 640 阅读轴不受影响（上方已钉）。
     expect(bodyOf('.task-panel')).toContain('max-width: min(var(--content-max-wide), 100%)')
-    expect(bodyOf(':root')).toContain('--content-max-wide: 1248px')
+    // 批3 (plan 2026-10-18 P1/P3)：侧栏参数化后 1248 改等值 calc（1600−304−48，
+    // 语义不变——规范变更，理由见 PROGRESS.md 批3 记账）。
+    expect(bodyOf(':root')).toContain('--content-max-wide: calc(1600px - var(--sidebar-width) - var(--space-5) * 2)')
   })
 
   it('P47 卡片/小球 absolute 挂 .app-main——top:50% 即内容区垂直居中，不伸进顶栏', () => {
@@ -605,6 +607,37 @@ describe('追问坞折叠态悬浮小球（P46）', () => {
         .join(' | ')
     expect(positionOf('.qa-dock-launcher')).toBe(positionOf('.qa-dock'))
     expect(positionOf('.qa-dock')).toBe('var(--space-5) | 50% | translateY(-50%) | 30')
+  })
+})
+
+describe('批3 侧栏宽度单一事实源（plan 2026-10-18 P1/P3）', () => {
+  // P3：304 曾以字面量躺在三处（.sidebar、--content-max-wide 的既算结果、
+  // .qa-dock 宽公式）——侧栏宽度一动，后两处会静默算错。参数化后三处同源
+  // 引用 --sidebar-width，宽度由 App state 拖拽 + PersistedUiState 持久化。
+  it(':root 定义 --sidebar-width 两档（展开 304 / 收起 48）', () => {
+    expect(bodyOf(':root')).toContain('--sidebar-width: 304px')
+    expect(bodyOf(':root')).toContain('--sidebar-width-collapsed: 48px')
+  })
+
+  it('.sidebar 两态宽度都走 token——规则体里不再有 304/48 字面量', () => {
+    expect(bodyOf('.sidebar')).toContain('width: var(--sidebar-width)')
+    expect(bodyOf('.sidebar.collapsed')).toContain('width: var(--sidebar-width-collapsed)')
+    expect(bodyOf('.sidebar')).not.toContain('304')
+    expect(bodyOf('.sidebar.collapsed')).not.toContain('48px')
+  })
+
+  it('.qa-dock 宽公式引用 --sidebar-width——内联 304 清零（四片段钉子不受影响）', () => {
+    expect(bodyOf('.qa-dock')).toContain('var(--sidebar-width)')
+    expect(bodyOf('.qa-dock')).not.toContain('304')
+  })
+
+  it('分隔条 absolute 贴侧栏右缘、不占布局 + col-resize 光标', () => {
+    const resizer = bodyOf('.sidebar-resizer')
+    expect(resizer).toContain('position: absolute')
+    expect(resizer).toContain('left: calc(var(--sidebar-width) - 2px)')
+    expect(resizer).toContain('cursor: col-resize')
+    // 命中区 4px、骑在 .sidebar 的 border-right 上（左右各 2px）。
+    expect(resizer).toContain('width: 4px')
   })
 })
 

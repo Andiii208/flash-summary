@@ -7,6 +7,8 @@ import { withSessionRetry } from '../shared/session-retry'
 import { orderMyCoursesFirst, orderTreeLessonsByNumber } from '../shared/course-order'
 import { courseMatchesQuery } from '../shared/course-search'
 import { useQaDockAtHero } from './hooks/use-qa-dock-at-hero'
+import { SIDEBAR_WIDTH_DEFAULT, clampSidebarWidth } from './hooks/use-column-resize'
+import { SidebarResizer } from './components/SidebarResizer'
 import type { ApiResult } from '../shared/api-result'
 import { CourseTree } from './components/CourseTree'
 import { CourseBrowser } from './components/CourseBrowser'
@@ -101,6 +103,8 @@ interface PersistedUiState {
   allCoursesOpen: boolean
   tab: MainTab
   sidebarCollapsed: boolean
+  /** 批3 (P1): 拖拽后的侧栏宽度（CSS px）——与 sidebarCollapsed 同生命周期。 */
+  sidebarWidth: number
 }
 
 function loadPersistedUi(): Partial<PersistedUiState> {
@@ -208,6 +212,21 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
   useEffect(() => {
     savePersistedUi({ sidebarCollapsed })
   }, [sidebarCollapsed])
+  // 批3 (plan 2026-10-18-ux-audit-remediation, P1/P3): 侧栏宽度参数化——304/48
+  // 是 style.css :root 的单一事实源 token，拖拽结果经 documentElement 内联覆盖
+  // --sidebar-width，--content-max-wide 与 .qa-dock 宽公式随同源引用实时重算
+  // （写在内联上而不是组件 style 上：calc 的替换发生在声明处，只有 :root 上的
+  // 覆盖才能让 :root 里的 --content-max-wide 一起变）。持久化复用 savePersistedUi，
+  // 与 sidebarCollapsed 同一把快照、同一生命周期；恢复时按当前视口重新钳位。
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const persisted = loadPersistedUi().sidebarWidth
+    const initial = typeof persisted === 'number' && Number.isFinite(persisted) ? persisted : SIDEBAR_WIDTH_DEFAULT
+    return clampSidebarWidth(initial, window.innerWidth)
+  })
+  useEffect(() => {
+    document.documentElement.style.setProperty('--sidebar-width', `${sidebarWidth}px`)
+    savePersistedUi({ sidebarWidth })
+  }, [sidebarWidth])
   // 批5 (plan 2026-09-18): 窄窗（≤1024）默认收起侧栏，把 304px 让给内容列。
   // 只在挂载时判定一次——监听 resize 会在用户手动展开后把它再次收走。
   useEffect(() => {
@@ -652,6 +671,9 @@ export function App({ bridge }: { bridge: SeuSummaryBridge }): JSX.Element {
           )}
           <ManualAdd onAdd={state.addManual} />
         </aside>
+        {/* 批3 (P1/P5): 拖拽分隔条——collapsed 态不渲染（隐藏且禁拖）；
+            absolute 贴 .sidebar 右缘，不占布局（内容盒宽不变）。 */}
+        {!sidebarCollapsed && <SidebarResizer width={sidebarWidth} onWidthChange={setSidebarWidth} />}
         <main class="content">
           <nav
             class="tabs"

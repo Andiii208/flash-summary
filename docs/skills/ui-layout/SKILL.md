@@ -33,6 +33,8 @@ version: 1.0.0
 | 字距 | `--tracking` | 0.5px | 默认标题字距 |
 | | `--tracking-wide` | 1px | 页标题/箴言 |
 | | `--tracking-seal` | 3px | 仅设置页页脚箴言（别处不得引用） |
+| 宽度 | `--sidebar-width` | 304px（默认，拖拽范围 240–480） | 侧栏展开态宽；App state 拖拽结果经 documentElement 内联覆盖（`hooks/use-column-resize.ts`，批3 2026-10-18 登记，D4=A） |
+| | `--sidebar-width-collapsed` | 48px | 侧栏收起态（健康巡查 2026-09-12 批8 遗留清单⑫ 的二态设计） |
 
 **纪律**：`gap` / `line-height` / `letter-spacing` 只能取上表的 token（`gap: 0` 例外），
 由 `tests/style-scale.test.ts` 强制，新增裸值即红。`padding` 同刻度但走**基线 allowlist**
@@ -40,6 +42,13 @@ version: 1.0.0
 `KNOWN_PADDING_VIOLATIONS` 里并注明归属，规则**只减不增**——出现 allowlist 外的新野值
 或该删未删的条目都会红；allowlist 用 `node scripts/style-padding-baseline.mjs` 重新生成
 （打印当前值清单与出现位置）。修 padding 时优先直接改走 token 并从清单里删条目。
+
+**宽度 token（批3，2026-10-18，D4=A 登记）**：`--sidebar-width` /
+`--sidebar-width-collapsed` 是侧栏二态的**单一事实源**——`.sidebar` 两态宽度、
+`--content-max-wide`（= 1600 − 侧栏 − 48）、`.qa-dock` 宽公式三处同源引用，
+任何新规则不得再写 304/48 字面量（`tests/style-scale.test.ts` 有钉子）。宽度值本身
+不在 gap/line-height/letter-spacing 的强制刻度内（用户可拖拽，240–480 连续），
+但「同一角色只允许一处定义」的精神覆盖它。
 
 ## 2. 七个共享基元
 
@@ -71,8 +80,9 @@ version: 1.0.0
 随之钉在 1600。2026-09-22「宽屏吃空白」四批（plan 2026-09-22-wide-screen-blank-space）
 起，宽屏填充改用**连续弹性函数**，与缩放互补而不是互斥：
 
-- 面板轴：`max-width: min(var(--content-max-wide), 100%)`（`--content-max-wide: 1248px`
-  = 内容盒宽），任务/设置共用；
+- 面板轴：`max-width: min(var(--content-max-wide), 100%)`（`--content-max-wide`
+  = `calc(1600px - var(--sidebar-width) - var(--space-5) * 2)`，即内容盒宽；侧栏可拖宽，
+  内容盒随同源收窄），任务/设置共用；
 - 网格：`repeat(auto-fill, minmax(Npx, 1fr))`——列数随容器连续增减，窄盒自动单列；
 - 正文装订线：`.note-viewer` 槽位居中公式 `margin-left: max(0px, calc((100% - 640px -
   var(--space-3) - 460px) / 2))`（负值坍缩为左对齐兜底）；
@@ -116,7 +126,7 @@ version: 1.0.0
   **只在笔记页渲染**（任务页/设置页不显示）；**不是弹层**——不挂 `.fullscreen-overlay`、不加遮罩、不锁滚动。
   **单一 `absolute` 形态，不依赖任何断点**：右缘对齐内容盒右缘（`var(--space-5)`）、
   垂直居中（`top: 50% + translateY(-50%)`，不在右上角也不在右下角）、宽 = 笔记右侧空白本身
-  （`max(200px, min(460px, calc(100vw - 24 - 304 - 24 - 640 - 12)))`——任何窗宽左缘贴笔记右缘、右缘贴窗缘，不留悬空 gap）、
+  （`max(200px, min(460px, calc(100vw - 24 - var(--sidebar-width) - 24 - 640 - 12)))`——任何窗宽左缘贴笔记右缘、右缘贴窗缘，不留悬空 gap；侧栏拖宽时公式随 `--sidebar-width` 同源重算，批3 2026-10-18）、
   高 = `min-height: min(300px, …)` + `max-height: min(70vh, 680px)`（R1+ 升格：化解「嫌短/嫌大」两头拉扯，输出后不再变大）、`z-index: 30`——低于四个自绘 overlay 的 40、高于内容。卡片 absolute 挂 `.app-main`（后者 `position: relative`），`top: 50%` 即**内容区**垂直居中，不伸进顶栏；日志区自滚。
   **R1+ 三升格（2026-09-22 批2）**：① 坞头是 `.seg-tabs` 基元第三成员「追问 | 目录」tab 段（无章节时目录 tab 禁用并说明原因；目录复用 NoteViewer 的 `data-chapter-at` 锚点契约，不引第二数据源）；② **宽视口（≥1500 CSS）不收球**（`use-qa-dock-at-hero` 视口判据；窄窗 hero 带收球/滚进正文展开的原行为不变）；③ 空对话态给**建议问题 chips**（章节标题现成数据）；长答案可**全宽查看**（`.qa-wide` 挂 `.fullscreen-overlay` 基元 + scroll lock + focus trap + Esc 只关最上层——那是 modal，与坞本体「不是弹层」不矛盾）。
   **跟正文一起出现（P50-2，窄窗）**：滚到题头 hero 带自动收成小球、滚进正文自动展开（`use-qa-dock-at-hero`：滚动位置 < 题头带内容坐标底缘 − 80）；用户手动收起/展开置 closed/open 后手动意志优先。

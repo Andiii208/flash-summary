@@ -575,6 +575,63 @@ describe('App shell (useAppState over a mocked bridge)', () => {
     await vi.waitFor(() => expect(reloadedAside.className).not.toContain('collapsed'))
   })
 
+  // 批3 (plan 2026-10-18-ux-audit-remediation, P1): 侧栏宽度可拖拽、写快照、
+  // 往返恢复——「不能拖宽」的根治项。拖拽经真实 PointerEvent 走
+  // use-column-resize 的 window pointermove 通路；宽度落在 documentElement 的
+  // --sidebar-width（:root 单一事实源，--content-max-wide 与 .qa-dock 宽公式
+  // 随同源引用实时重算）。
+  it('批3 (P1): 侧栏宽度可拖拽调整并持久化，重挂载后恢复；双击复位；collapsed 态禁拖', { timeout: 8000 }, async () => {
+    const bridge = makeBridge()
+    const host = mount(<App bridge={bridge} />)
+    await waitForSelector('.app-shell')
+    // 默认 304（:root token 值）——挂载 effect 把 state 写进 CSS 变量。
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('304px')
+    })
+    const resizer = host.querySelector('.sidebar-resizer')
+    expect(resizer).not.toBeNull()
+    const drag = (to: number): void => {
+      resizer!.dispatchEvent(new PointerEvent('pointerdown', { clientX: 300, bubbles: true }))
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: to, bubbles: true }))
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+    }
+    // 拖宽 +80 → 384（clientX 增量，无换算）。
+    drag(380)
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('384px')
+    })
+    // 钳位：再拖 +2000 只到上界 min(480, 视口 1600×40% = 480)。
+    drag(2300)
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('480px')
+    })
+    // 反向拖 −300 → 180 被钳回下限 240。
+    drag(0)
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('240px')
+    })
+    // 持久化：与 sidebarCollapsed 同一把快照（seu-summary.ui-state.v1）。
+    const saved = JSON.parse(window.sessionStorage.getItem('seu-summary.ui-state.v1') ?? '{}') as { sidebarWidth?: number }
+    expect(saved.sidebarWidth).toBe(240)
+    // 双击复位回默认 304。
+    resizer!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('304px')
+    })
+    // 往返恢复：写回拖宽后的快照 → 重挂载（harvest/login 导航 = renderer 重载）
+    // → 宽度从快照恢复（并按当前视口重新钳位）。
+    window.sessionStorage.setItem('seu-summary.ui-state.v1', JSON.stringify({ ...saved, sidebarWidth: 384 }))
+    render(null, host)
+    const reloaded = mount(<App bridge={makeBridge()} />)
+    await waitForSelector('.app-shell')
+    await vi.waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue('--sidebar-width')).toBe('384px')
+    })
+    // collapsed 态：分隔条不渲染（隐藏且禁拖）。
+    click(reloaded.querySelector('.sidebar-collapse'))
+    await vi.waitFor(() => expect(reloaded.querySelector('.sidebar-resizer')).toBeNull())
+  })
+
   it('批1 (plan 2026-09-13): 刷新中 keeps a fixed-width label and the page progress lives in the meta line', { timeout: 8000 }, async () => {
     const bridge = makeBridge()
     bridge.school.session = vi.fn(async () => ok({ state: 'logged_in' as const }))
